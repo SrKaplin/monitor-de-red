@@ -96,6 +96,17 @@ Monitor de Red/
    └─ data/                  ← config.json, servidores.json, monitor.db (historial), manuf.txt (fabricantes)
 ```
 
+## Actualizaciones
+La app revisa GitHub (repo público `SrKaplin/monitor-de-red`) al abrir y cada 6 h. Si hay versión nueva aparece un
+aviso arriba y una notificación de macOS: **Actualizar** descarga la versión, reemplaza el código y reinicia el
+motor solo (unos segundos). **No toca `app/data/`** ni el Llavero. Si la versión cambió la app nativa (`macos/`),
+el aviso pide **Reconstruir** (abre `construir-app.command`). Clic en el número de versión = buscar ahora.
+
+**Publicar una versión** (sólo quien mantiene el repo):
+1. Sube el número y escribe las novedades en `app/version.json` (fuente única de la versión).
+2. `git commit`, `git tag vX.Y.Z`, `git push origin master --tags`. La etiqueta es obligatoria: la app baja
+   exactamente `vX.Y.Z`.
+
 ## Datos técnicos
 - Interfaz en http://127.0.0.1:8790/ (también abre en el navegador: `python3 app/server.py`).
 - Registro del motor: `~/Library/Logs/MonitorDeRed.log` (menú Visualización → Ver registro del motor).

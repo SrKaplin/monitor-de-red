@@ -486,3 +486,22 @@ details.mas summary { cursor: pointer; color: var(--acento); font-size: 12.5px; 
 .senal.mini { height: 14px; gap: 2px; }
 .senal.mini i { width: 4px; }
 .senal.mini i.on { background: var(--n0); }
+
+/* ── Aviso de versión nueva ── */
+.act-banner { display: flex; align-items: center; gap: 12px; margin: 0 24px 14px; padding: 10px 12px 10px 14px; border-radius: 14px;
+  background: color-mix(in srgb, var(--acento) 14%, var(--card)); border: 1px solid color-mix(in srgb, var(--acento) 55%, transparent); font-size: 13.5px; }
+.act-banner[hidden] { display: none !important; }
+.act-banner.recien { background: color-mix(in srgb, var(--n0) 12%, var(--card)); border-color: color-mix(in srgb, var(--n0) 50%, transparent); }
+.act-banner.reconstruir { background: color-mix(in srgb, var(--n2) 12%, var(--card)); border-color: color-mix(in srgb, var(--n2) 50%, transparent); }
+.act-banner.error { background: color-mix(in srgb, var(--n3) 12%, var(--card)); border-color: color-mix(in srgb, var(--n3) 50%, transparent); }
+.act-ico { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; flex: 0 0 26px;
+  background: var(--acento); color: #fff; }
+.act-banner.recien .act-ico { background: var(--n0); }
+.act-banner.reconstruir .act-ico { background: var(--n2); color: #1a1200; }
+.act-banner.error .act-ico { background: var(--n3); }
+.act-txt { line-height: 1.45; }
+.act-banner .x { background: none; border: 0; color: var(--txt3); font-size: 20px; cursor: pointer; padding: 0 4px; }
+.act-nov ul { margin: 6px 0 14px; padding-left: 20px; line-height: 1.6; color: var(--txt2); }
+button.ver { background: none; border: 0; padding: 0; cursor: pointer; font: inherit; }
+button.ver:hover { color: var(--acento); }
+@media (max-width: 700px) { .act-banner { flex-wrap: wrap; margin: 0 16px 12px; } }

@@ -1,0 +1,21 @@
+{
+  "version": "1.3.0",
+  "novedades": [
+    {
+      "version": "1.3.0",
+      "fecha": "2026-11-28",
+      "cambios": [
+        "Aviso de «Hay versión nueva»: la app revisa GitHub y se actualiza con un clic, sin tocar tus datos.",
+        "La app arranca vacía para cada usuario: cada quien agrega su red, sus servidores y sus páginas.",
+        "construir-app.command ahora también compila en Mac con procesador Intel."
+      ]
+    },
+    {
+      "version": "1.2.0",
+      "fecha": "2026-11-28",
+      "cambios": [
+        "Pestañas Servidores (SSH de sólo lectura) y Dispositivos (red local, esta Mac y nombres desde el router ASUS)."
+      ]
+    }
+  ]
+}

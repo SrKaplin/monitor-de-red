@@ -13,7 +13,7 @@
       <circle cx="6" cy="22" r="3.2"/><circle cx="16" cy="10" r="3.2"/><circle cx="26" cy="20" r="3.2"/>
       <path d="M8.5 20 13.5 12.2M18.6 11.6l5 6.6" fill="none" stroke-width="2.2" stroke-linecap="round"/>
     </svg>
-    <div><h1>Monitor de Red</h1><span class="ver" id="ver"></span></div>
+    <div><h1>Monitor de Red</h1><button type="button" class="ver" id="ver" title="Buscar actualizaciones"></button></div>
   </div>
 
   <button class="red-chip" id="redChip" title="Cambiar el nombre de esta red">
@@ -34,6 +34,16 @@
     <svg viewBox="0 0 24 24"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
   </button>
 </header>
+
+<!-- Aviso de versión nueva / recién actualizada -->
+<div class="act-banner" id="actBanner" hidden>
+  <span class="act-ico" id="actIco">↑</span>
+  <div class="act-txt" id="actTxt"></div>
+  <div class="spacer"></div>
+  <button type="button" class="btn sutil chico" id="btnActNovedades">Novedades</button>
+  <button type="button" class="btn primario chico" id="btnActInstalar">Actualizar</button>
+  <button type="button" class="x" id="btnActCerrar" aria-label="Ahora no" title="Ahora no">×</button>
+</div>
 
 <main id="vistaRed" class="vista">
   <!-- Veredicto -->
@@ -311,6 +321,20 @@
       <div class="spacer"></div>
       <button class="btn sutil" value="cancel">Cerrar</button>
       <button class="btn primario" id="btnRouterConectar" value="default">Conectar</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Novedades -->
+<dialog id="dlgAct" class="dlg">
+  <form method="dialog" class="dlg-in">
+    <div class="dlg-head"><h3 id="actDlgTit">Novedades</h3><button class="x" value="cancel" aria-label="Cerrar">×</button></div>
+    <div class="dlg-body" id="actDlgCuerpo"></div>
+    <div class="dlg-pie">
+      <small class="dim">Tus redes, servidores e historial no se tocan al actualizar.</small>
+      <div class="spacer"></div>
+      <button class="btn sutil" value="cancel">Cerrar</button>
+      <button type="button" class="btn primario" id="btnActInstalar2">Actualizar ahora</button>
     </div>
   </form>
 </dialog>

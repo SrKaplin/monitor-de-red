@@ -92,6 +92,9 @@ function render() {
   $("#live").classList.remove("off");
   $("#liveTxt").textContent = "Midiendo en vivo";
   $("#ver").textContent = "v" + s.version;
+  if (VER_INICIAL === null) VER_INICIAL = s.version;
+  else if (s.version !== VER_INICIAL) { location.reload(); return; }   // el motor se actualizó: cargar la interfaz nueva
+  renderActualizacion(s.actualizacion || {});
   renderRed(s);
   requestAnimationFrame(reportarZonas);
   renderHero(s);
@@ -112,6 +115,94 @@ function render() {
 
 /* ── Avisos de servidores y dispositivos (toast + notificación de macOS) ─ */
 let ultimoAviso = null;
+/* ── Actualizaciones ─────────────────────────────────────────────────────── */
+let VER_INICIAL = null;
+let actInstalando = false;
+let actOcultoModo = null;       // «×» en avisos que no se pueden descartar del todo: ocultos sólo en esta sesión
+
+function renderActualizacion(a) {
+  const b = $("#actBanner");
+  const omitida = store.get("actOmitida", null);
+  const reiniciando = a.estado === "reiniciando" || actInstalando;
+  let modo = null;
+  if (a.recien && store.get("actVista", null) !== a.recien) modo = "recien";
+  else if (a.reconstruir) modo = "reconstruir";
+  else if (a.estado === "error") modo = "error";
+  else if (a.disponible && (omitida !== a.nueva || reiniciando)) modo = "nueva";
+  b.hidden = !modo || modo === actOcultoModo;
+  if (b.hidden) return;
+  b.className = "act-banner " + modo;
+  $("#btnActNovedades").hidden = !(modo === "nueva" || modo === "recien");
+  $("#btnActInstalar").hidden = !(modo === "nueva" || modo === "reconstruir" || modo === "error");
+  $("#btnActInstalar").disabled = reiniciando;
+  if (modo === "recien") {
+    $("#actIco").textContent = "✓";
+    $("#actTxt").innerHTML = `<b>Actualizado a la versión ${esc(a.recien)}.</b> Todo sigue midiendo; tus datos están intactos.`;
+  } else if (modo === "reconstruir") {
+    $("#actIco").textContent = "!";
+    $("#actTxt").innerHTML = `<b>Esta versión trae cambios en la app de Mac.</b> Pulsa «Reconstruir»: se abre la Terminal, la app se cierra, se compila y vuelves a abrirla.`;
+    $("#btnActInstalar").textContent = "Reconstruir";
+  } else if (modo === "error") {
+    $("#actIco").textContent = "✕";
+    $("#actTxt").innerHTML = `<b>No se pudo actualizar.</b> ${esc(a.error || "")}`;
+    $("#btnActInstalar").textContent = "Reintentar";
+  } else {
+    $("#actIco").textContent = "↑";
+    $("#actTxt").innerHTML = reiniciando ? `<b>Instalando la versión ${esc(a.nueva)}…</b> El monitor se reinicia solo en unos segundos.`
+      : `<b>Hay una versión nueva: ${esc(a.nueva)}</b> <span class="dim">(tienes la ${esc(a.actual)})</span>`;
+    $("#btnActInstalar").textContent = reiniciando ? "Instalando…" : "Actualizar";
+  }
+  requestAnimationFrame(reportarZonas);
+}
+
+function abrirNovedades() {
+  const a = (S && S.actualizacion) || {};
+  const recien = a.recien && !a.disponible;
+  $("#actDlgTit").textContent = recien ? `Novedades de la versión ${a.recien}` : `Versión ${a.nueva}`;
+  const lst = a.novedades && a.novedades.length ? a.novedades : [];
+  $("#actDlgCuerpo").innerHTML = lst.length ? lst.map(n => `<div class="act-nov"><div class="det-tit">Versión ${esc(n.version)}${n.fecha ? ` · <span class="dim">${esc(n.fecha)}</span>` : ""}</div>
+    <ul>${(n.cambios || []).map(c => `<li>${esc(c)}</li>`).join("")}</ul></div>`).join("") : `<p class="sub">Ya tienes la versión más reciente.</p>`;
+  $("#btnActInstalar2").hidden = !a.disponible;
+  $("#dlgAct").showModal();
+}
+
+async function instalarActualizacion() {
+  const a = (S && S.actualizacion) || {};
+  if (a.reconstruir) {
+    try { await api("/api/actualizacion/reconstruir", {}); toast("Se abrió la Terminal para reconstruir la app", "info"); } catch (e) { toast(e.message, "error"); }
+    return;
+  }
+  if (a.estado === "error") { try { await api("/api/actualizacion/revisar", {}); } catch { } }
+  actInstalando = true;
+  $("#dlgAct").close();
+  renderActualizacion(Object.assign({}, a, { estado: "reiniciando" }));
+  try { await api("/api/actualizacion/instalar", {}); }
+  catch (e) { actInstalando = false; toast(e.message, "error"); }
+}
+
+async function buscarActualizacion() {
+  try {
+    const a = await api("/api/actualizacion/revisar", {});
+    store.set("actOmitida", null);
+    if (a.disponible) { S.actualizacion = a; renderActualizacion(a); abrirNovedades(); }
+    else toast(`Tienes la versión más reciente (${a.actual})`, "ok");
+  } catch (e) { toast(e.message, "error"); }
+}
+
+function initActualizacion() {
+  $("#ver").onclick = buscarActualizacion;
+  $("#btnActNovedades").onclick = abrirNovedades;
+  $("#btnActInstalar").onclick = instalarActualizacion;
+  $("#btnActInstalar2").onclick = instalarActualizacion;
+  $("#btnActCerrar").onclick = () => {
+    const a = (S && S.actualizacion) || {};
+    if (a.recien) store.set("actVista", a.recien);
+    if (a.disponible) store.set("actOmitida", a.nueva);
+    actOcultoModo = $("#actBanner").className.replace("act-banner", "").trim();
+    $("#actBanner").hidden = true;
+  };
+}
+
 function procesarAvisos(s) {
   const lst = s.avisos || [];
   const maxId = lst.length ? lst[lst.length - 1].id : 0;
@@ -808,6 +899,7 @@ function enlazar() {
     try { await api("/api/incidentes/borrar", {}); toast("Incidentes borrados", "ok"); refrescar(); } catch (e) { toast(e.message, "error"); }
   };
   $("#btnAjustes").onclick = () => abrirAjustes(false);
+  initActualizacion();
   $("#redChip").onclick = () => abrirAjustes(true);
   $("#frmAjustes").addEventListener("submit", e => { if (e.submitter && e.submitter.value === "cancel") return; guardarAjustes(e); });
   $$("[data-add]").forEach(b => b.onclick = () => $(CFG_CONT[b.dataset.add]).appendChild(filaCfg(b.dataset.add, {})));

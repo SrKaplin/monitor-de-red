@@ -23,7 +23,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 echo "→ Compilando…"
-if ! swiftc -O -target arm64-apple-macos12.0 \
+if ! swiftc -O -target "$(uname -m)-apple-macos12.0" \
       -o "$APP/Contents/MacOS/MonitorDeRed" macos/main.swift \
       -framework Cocoa -framework WebKit -framework UserNotifications; then
   echo ""; echo "✕ Error al compilar. Copia lo de arriba y pásaselo a Claude."
