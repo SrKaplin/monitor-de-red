@@ -103,6 +103,10 @@ Monitor de Red/
   `scutil` y `system_profiler`, que ya trae macOS.
 - Servicios externos: ipinfo.io (proveedor e IP pública), whois.cymru.com (dueño de cada salto),
   speed.cloudflare.com (sólo en la prueba de velocidad) y wireshark.org (base de fabricantes, cada 60 días).
-- **Para pasarle la app a alguien**: copia la carpeta sin `app/data/` (ahí están tu historial y tus servidores)
-  y que corra `construir-app.command` en su Mac.
+- **Código en GitHub** (privado): `SrKaplin/monitor-de-red`. Lo personal vive en `app/data/` y **nunca** se sube
+  (está en `.gitignore`): redes, servidores, historial, contraseñas (Llavero). Sin `app/data/` la app arranca vacía.
+- **Para pasarle la app a alguien**: que clone el repo (o copia la carpeta sin `app/data/`) y corra
+  `construir-app.command`. Necesita Python 3 (Command Line Tools: `xcode-select --install`). Agrega sus propias
+  redes, servidores y páginas desde la app.
+- Para probar una instalación limpia sin tocar tus datos: `MONITOR_DATA=/tmp/x MONITOR_PORT=8799 python3 app/server.py`.
 - macOS oculta el nombre del Wi-Fi (SSID) sin permiso de ubicación; por eso la red se nombra a mano.
