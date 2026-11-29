@@ -31,6 +31,7 @@ import servidores      # noqa: E402  pestaña Servidores
 import dispositivos    # noqa: E402  pestaña Dispositivos
 import routers         # noqa: E402  lista de clientes del router (ASUS)
 import actualizar      # noqa: E402  aviso «Hay versión nueva» + instalación desde GitHub
+import dominios        # noqa: E402  pestaña Dominios (vencimientos, SSL, sitio arriba)
 
 VERSION = actualizar.VERSION          # fuente única: app/version.json
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -1530,6 +1531,7 @@ def estado():
         "dns_servidor": dns_o.extra.get("servidor") if dns_o else None,
         "avisos": list(AVISOS)[-20:],
         "actualizacion": actualizar.estado(),
+        "dominios": dominios.resumen(),
         "servidores": [{"id": s["id"], "nombre": s["nombre"], "nivel": s["nivel"],
                         "alerta": (s["alertas"][0]["texto"] if s["alertas"] else s.get("error"))}
                        for s in servidores.resumen()],
@@ -1621,7 +1623,7 @@ class H(BaseHTTPRequestHandler):
                 if (q.get("descargar") or ["0"])[0] == "1":
                     extra["Content-Disposition"] = 'attachment; filename="reporte-red-%s.txt"' % time.strftime("%Y%m%d-%H%M")
                 return self.enviar(200, txt, "text/plain; charset=utf-8", extra)
-            for mod in (servidores, dispositivos, routers, actualizar):
+            for mod in (servidores, dispositivos, routers, actualizar, dominios):
                 r = mod.api_get(u.path, q)
                 if r is not None:
                     return self.enviar(r[0], r[1])
@@ -1699,7 +1701,7 @@ class H(BaseHTTPRequestHandler):
                 construir_objetivos()
                 RUTA.pedir(1, CONFIG["ruta_destino"])
                 return self.enviar(200, {"ok": True})
-            for mod in (servidores, dispositivos, routers, actualizar):
+            for mod in (servidores, dispositivos, routers, actualizar, dominios):
                 r = mod.api_post(u.path, b)
                 if r is not None:
                     return self.enviar(r[0], r[1])
@@ -1738,6 +1740,7 @@ def main():
     servidores.avisar = avisar
     servidores.iniciar(DATA, db_exec, db_all, log)
     routers.iniciar(DATA, RED, log)
+    dominios.iniciar(DATA, log, avisar, servidores)
     dispositivos.iniciar(DATA, RED, ENV, db_exec, db_all, log, avisar)
     actualizar.iniciar(DATA, log, avisar, limpiar_hijos)
     Vigia().start()

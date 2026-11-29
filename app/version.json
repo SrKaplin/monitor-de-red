@@ -1,6 +1,14 @@
 {
-  "version": "1.3.2",
+  "version": "1.4.0",
   "novedades": [
+    {
+      "version": "1.4.0",
+      "fecha": "2026-11-28",
+      "cambios": [
+        "Pestaña nueva «Dominios»: avisa antes de que venza un dominio o su certificado SSL, si un sitio deja de responder y si cambia a dónde apunta.",
+        "Agrega tus dominios pegando una lista o impórtalos directo de tu servidor cPanel (pestaña Servidores)."
+      ]
+    },
     {
       "version": "1.3.2",
       "fecha": "2026-11-28",

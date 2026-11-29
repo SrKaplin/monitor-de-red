@@ -77,6 +77,22 @@ Cada usuario carga los suyos con **+ Agregar servidor**: host, usuario, puerto y
 - **Pistas extra**: el TTL del ping sugiere el sistema (64 = Apple/Android/Linux, 128 = Windows, 255 = chips de
   casa inteligente) y UPnP da nombre, modelo y número de serie de televisores, bocinas y nodos del router.
 
+## Pestaña Dominios
+Vigila **tus** dominios desde esta Mac con información pública (no pide cuentas ni contraseñas):
+
+| Qué | Cada | Alerta |
+|---|---|---|
+| Vencimiento del dominio (RDAP para .com/.net/.org…; WHOIS para .mx y .com.mx) | 24 h | amarilla ≤ 60 días · roja ≤ 30 · «renuévalo ya» ≤ 7 |
+| Certificado SSL (válido, para ese nombre, vencimiento) | 6 h | amarilla < 20 días (la renovación automática ya debió ocurrir) · roja < 7 o inválido |
+| Sitio responde (y a dónde redirige) | 10 min | roja si falla dos veces seguidas |
+| DNS: a qué IP apunta | 6 h | amarilla si cambia respecto a la que aceptaste |
+
+- **Dar de alta**: «+ Agregar dominios» (pegar una lista, uno por línea) o **«Importar de un servidor»**: lee los dominios
+  de cPanel (o de nginx/Apache) por la conexión SSH de la pestaña Servidores; tú eliges cuáles.
+- Si la IP pertenece a un servidor de la pestaña Servidores, muestra su nombre.
+- Notifica sólo lo que cambia después de la primera revisión. Datos en `app/data/dominios.json` (tu lista) y
+  `dominios_estado.json` (resultados).
+
 ## Reporte para el proveedor
 El botón **Reporte para el proveedor** arma un texto con el resumen por tramo, los incidentes y la ruta
 salto por salto marcando dónde empieza la pérdida, listo para pegar en un ticket.
@@ -92,6 +108,8 @@ Monitor de Red/
    ├─ servidores.py          ← pestaña Servidores (SSH de sólo lectura)
    ├─ dispositivos.py        ← pestaña Dispositivos (red local + esta Mac)
    ├─ routers.py             ← lista de clientes del router (ASUS) con contraseña en el Llavero
+   ├─ dominios.py            ← pestaña Dominios (vencimientos, SSL, sitio, DNS)
+   ├─ actualizar.py          ← aviso de versión nueva + instalación desde GitHub
    ├─ static/                ← interfaz (index.html, styles.css, app.js)
    └─ data/                  ← config.json, servidores.json, monitor.db (historial), manuf.txt (fabricantes)
 ```

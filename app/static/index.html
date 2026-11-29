@@ -26,6 +26,7 @@
     <button data-v="red" class="on">Red <i class="pdot" id="pdRed"></i></button>
     <button data-v="servidores">Servidores <i class="pdot" id="pdServ"></i></button>
     <button data-v="dispositivos">Dispositivos <i class="pnum" id="pdDisp" hidden></i></button>
+    <button data-v="dominios">Dominios <i class="pdot" id="pdDom"></i></button>
   </nav>
   <div class="spacer"></div>
   <div class="live" id="live"><span class="dot"></span><span id="liveTxt">Conectando…</span></div>
@@ -207,6 +208,83 @@
   <input type="file" id="srvArchivo" accept=".json,application/json" hidden>
 </main>
 
+<!-- ═══════════════ DOMINIOS ═══════════════ -->
+<main id="vistaDom" class="vista" hidden>
+  <section class="vista-head">
+    <div><h2>Dominios</h2>
+      <p class="sub">Vigila tus dominios desde esta Mac con información pública: cuándo vence cada dominio y su certificado SSL,
+        si el sitio responde y a qué servidor apunta. No necesita cuentas ni contraseñas.</p></div>
+    <div class="acciones">
+      <button class="btn sutil" id="btnDomRevisar">Revisar todo</button>
+      <button class="btn sutil" id="btnDomImportar">Importar de un servidor</button>
+      <button class="btn primario" id="btnDomAgregar">+ Agregar dominios</button>
+    </div>
+  </section>
+  <section class="dom-resumen" id="domResumen"></section>
+  <div class="dom-barra" id="domBarra">
+    <input id="domBuscar" type="search" placeholder="Buscar dominio, registrador, nota…">
+    <select id="domFiltro" title="Mostrar">
+      <option value="todos">Todos</option><option value="alertas">Con alertas</option>
+      <option value="vencen">Vencen en 90 días</option><option value="caidos">Sitio caído</option>
+      <option value="redirigen">Redirigen a otro dominio</option>
+    </select>
+  </div>
+  <section class="dom-lista" id="domLista"></section>
+</main>
+
+<!-- Agregar dominios -->
+<dialog id="dlgDomAgregar" class="dlg">
+  <form method="dialog" class="dlg-in" id="frmDomAgregar">
+    <div class="dlg-head"><h3>Agregar dominios</h3><button class="x" value="cancel" aria-label="Cerrar">×</button></div>
+    <div class="dlg-body">
+      <label class="campo"><span>Dominios <small>uno por línea (también acepta direcciones completas: https://www.ejemplo.com/…)</small></span>
+        <textarea id="domTexto" rows="8" placeholder="ejemplo.com&#10;tienda.ejemplo.com.mx&#10;otrodominio.mx" spellcheck="false"></textarea></label>
+      <label class="campo"><span>Nota <small>opcional, para todos los que pegues (ej. «cliente Pérez»)</small></span>
+        <input id="domNota" maxlength="120"></label>
+      <div id="domAgregarRes" class="prueba" hidden></div>
+    </div>
+    <div class="dlg-pie"><button class="btn sutil" value="cancel">Cerrar</button>
+      <button class="btn primario" id="btnDomAgregarOk" value="default">Agregar</button></div>
+  </form>
+</dialog>
+
+<!-- Importar de un servidor -->
+<dialog id="dlgDomImportar" class="dlg">
+  <form method="dialog" class="dlg-in" id="frmDomImportar">
+    <div class="dlg-head"><h3>Importar dominios de un servidor</h3><button class="x" value="cancel" aria-label="Cerrar">×</button></div>
+    <div class="dlg-body">
+      <p class="sub" style="margin:0">Lee la lista de dominios del servidor (cPanel, nginx o Apache) con la misma conexión SSH de sólo
+        lectura de la pestaña Servidores. Tú eliges cuáles agregar.</p>
+      <div class="dom-imp-fila">
+        <select id="domImpServidor"></select>
+        <button type="button" class="btn" id="btnDomImpBuscar">Buscar dominios</button>
+      </div>
+      <div id="domImpEstado" class="prueba" hidden></div>
+      <div id="domImpLista" class="dom-imp-lista"></div>
+    </div>
+    <div class="dlg-pie">
+      <button type="button" class="btn sutil" id="btnDomImpTodos" hidden>Marcar todos</button>
+      <div class="spacer"></div>
+      <button class="btn sutil" value="cancel">Cerrar</button>
+      <button class="btn primario" id="btnDomImpOk" value="default" disabled>Agregar seleccionados</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Detalle de un dominio -->
+<dialog id="dlgDom" class="dlg">
+  <form method="dialog" class="dlg-in">
+    <div class="dlg-head"><h3 id="domDetTit"></h3><button class="x" value="cancel" aria-label="Cerrar">×</button></div>
+    <div class="dlg-body" id="domDetCuerpo"></div>
+    <div class="dlg-pie">
+      <button type="button" class="btn sutil peligro" id="btnDomBorrar">Quitar de la lista</button>
+      <div class="spacer"></div>
+      <button type="button" class="btn sutil" id="btnDomRevisarUno">Revisar ahora</button>
+      <button class="btn primario" value="cancel">Listo</button>
+    </div>
+  </form>
+</dialog>
+
 <!-- ═══════════════ DISPOSITIVOS ═══════════════ -->
 <main id="vistaDisp" class="vista" hidden>
   <section class="vista-head">
@@ -343,5 +421,6 @@
 <script src="app.js"></script>
 <script src="servidores.js"></script>
 <script src="dispositivos.js"></script>
+<script src="dominios.js"></script>
 </body>
 </html>

@@ -216,7 +216,7 @@ function procesarAvisos(s) {
 }
 
 /* ── Pestañas ───────────────────────────────────────────────────────────── */
-const VISTAS = { red: "#vistaRed", servidores: "#vistaServ", dispositivos: "#vistaDisp" };
+const VISTAS = { red: "#vistaRed", servidores: "#vistaServ", dispositivos: "#vistaDisp", dominios: "#vistaDom" };
 let vista = "red";
 function mostrarVista(v) {
   if (!VISTAS[v]) v = "red";
@@ -226,6 +226,7 @@ function mostrarVista(v) {
   $$("#pestanas button").forEach(b => b.classList.toggle("on", b.dataset.v === v));
   if (typeof Srv !== "undefined") (v === "servidores" ? Srv.activar() : Srv.desactivar());
   if (typeof Disp !== "undefined") (v === "dispositivos" ? Disp.activar() : Disp.desactivar());
+  if (typeof Dom !== "undefined") (v === "dominios" ? Dom.activar() : Dom.desactivar());
   if (v === "red" && S) { renderTramos(S); dibujarHistoria(); }
   window.scrollTo(0, 0);
   requestAnimationFrame(reportarZonas);

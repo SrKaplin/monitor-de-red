@@ -505,3 +505,46 @@ details.mas summary { cursor: pointer; color: var(--acento); font-size: 12.5px; 
 button.ver { background: none; border: 0; padding: 0; cursor: pointer; font: inherit; }
 button.ver:hover { color: var(--acento); }
 @media (max-width: 700px) { .act-banner { flex-wrap: wrap; margin: 0 16px 12px; } }
+
+/* ── Dominios ── */
+.dom-resumen { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0 14px; }
+.dom-tile { display: flex; align-items: baseline; gap: 8px; background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--nc, var(--line2));
+  border-radius: 12px; padding: 10px 16px; cursor: pointer; color: var(--txt); text-align: left; }
+.dom-tile.neutro { border-left-color: var(--acento); cursor: default; }
+.dom-tile b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.dom-tile span { color: var(--txt2); font-size: 13px; }
+.dom-tile:hover:not(.neutro) { border-color: var(--line2); border-left-color: var(--nc); }
+.dom-barra { display: flex; gap: 10px; margin-bottom: 12px; }
+.dom-barra[hidden] { display: none; }
+.dom-barra input { flex: 1; min-width: 0; }
+#domFiltro { font-size: 13px; font-weight: 500; padding: 7px 8px; }
+.dom-lista { display: flex; flex-direction: column; gap: 8px; }
+.dom { display: grid; grid-template-columns: minmax(200px, 1.5fr) repeat(4, minmax(120px, 1fr)); gap: 6px 14px; align-items: center;
+  background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--nc); border-radius: 12px; padding: 11px 16px; cursor: pointer; }
+.dom:hover { border-color: var(--line2); border-left-color: var(--nc); }
+.dom.corriendo { opacity: .75; }
+.dom-nom { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.dom-nom > div { display: flex; flex-direction: column; min-width: 0; }
+.dom-nom b { font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dom-nom small, .dc small { color: var(--txt3); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dom .bol { width: 10px; height: 10px; border-radius: 50%; background: var(--nc); box-shadow: 0 0 8px var(--nc); flex: 0 0 10px; }
+.dc { display: flex; flex-direction: column; min-width: 0; padding-left: 10px; border-left: 2px solid var(--nc, var(--line)); }
+.dc.dc-srv { border-left-color: var(--line); }
+.dc-t { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--txt3); }
+.dc b { font-size: 13px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dom-alertas { grid-column: 1 / -1; margin: 2px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; }
+.dom-alertas li { font-size: 12.5px; color: var(--txt2); padding-left: 12px; position: relative; }
+.dom-alertas li::before { content: ""; position: absolute; left: 0; top: .5em; width: 6px; height: 6px; border-radius: 50%; background: var(--nc); }
+.dom-alertas.grande li { font-size: 13.5px; color: var(--txt); padding: 8px 12px 8px 22px; background: var(--bg2); border-radius: 9px; }
+.dom-alertas.grande li::before { left: 9px; top: 1em; }
+.dom-imp-fila { display: flex; gap: 10px; }
+.dom-imp-fila select { flex: 1; }
+.dom-imp-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 4px 14px; max-height: 340px; overflow: auto; }
+.dom-imp { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 3px 0; }
+.dom-imp.ya { color: var(--txt3); }
+.dom-imp small { color: var(--txt3); font-size: 11px; }
+#domTexto { font-family: ui-monospace, Menlo, monospace; font-size: 13px; resize: vertical; }
+@media (max-width: 980px) {
+  .dom { grid-template-columns: 1fr 1fr; }
+  .dom-nom { grid-column: 1 / -1; }
+}
