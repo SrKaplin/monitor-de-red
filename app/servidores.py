@@ -1,0 +1,700 @@
+"""Monitor de Red — pestaña Servidores.
+
+Vigila servidores Linux por SSH con una revisión de SÓLO LECTURA (no instala nada, no modifica nada).
+Cada usuario carga sus propios servidores (data/servidores.json) con su llave SSH; las contraseñas
+nunca se guardan: se exige llave (BatchMode).
+"""
+import json
+import os
+import re
+import shlex
+import subprocess
+import threading
+import time
+import uuid
+
+DATA = None          # lo fija iniciar()
+RUTA_CFG = None
+db_exec = db_all = log = None
+avisar = None
+
+LOCK = threading.Lock()
+SERVIDORES = []      # configuración
+ESTADO = {}          # id → {"snap", "eval", "ts", "corriendo", "error", "duracion"}
+PEDIDOS = set()
+
+# Umbrales: [excelente, bien, regular] → por encima = mal. "higher" = más es mejor.
+REF = {
+    "disco":  {"titulo": "Disco usado", "u": "%", "th": [70, 80, 90]},
+    "inodos": {"titulo": "Inodos (archivos) usados", "u": "%", "th": [70, 80, 90]},
+    "ram":    {"titulo": "RAM disponible", "u": "%", "th": [30, 15, 8], "higher": True},
+    "swap":   {"titulo": "Swap usado", "u": "%", "th": [25, 50, 80]},
+    "carga":  {"titulo": "Carga por CPU (5 min)", "u": "", "th": [0.7, 1.0, 2.0]},
+    "cpu":    {"titulo": "Uso de CPU", "u": "%", "th": [60, 80, 95]},
+}
+
+PUERTOS_CONOCIDOS = {
+    21: "FTP", 22: "SSH", 25: "SMTP (correo)", 53: "DNS", 80: "HTTP (web)", 110: "POP3", 143: "IMAP",
+    443: "HTTPS (web)", 465: "SMTPS", 587: "SMTP envío", 993: "IMAPS", 995: "POP3S", 2077: "WebDAV cPanel",
+    2078: "WebDAV cPanel", 2082: "cPanel", 2083: "cPanel (SSL)", 2086: "WHM", 2087: "WHM (SSL)", 2095: "Webmail",
+    2096: "Webmail (SSL)", 3306: "MySQL", 5432: "PostgreSQL", 6379: "Redis", 8080: "HTTP alterno",
+    8443: "HTTPS alterno", 9000: "PHP-FPM", 11211: "Memcached", 27017: "MongoDB", 22022: "SSH (alterno)",
+}
+# Servicios que NO deberían escuchar en todas las redes
+SENSIBLES = {3306, 5432, 6379, 11211, 27017, 9000, 9200, 5000}
+
+SCRIPT_BASE = r'''export LC_ALL=C
+echo "@@@sistema"
+hostname 2>/dev/null
+uname -sr 2>/dev/null
+( . /etc/os-release 2>/dev/null && echo "$PRETTY_NAME" ) || cat /etc/redhat-release 2>/dev/null || echo "?"
+cut -d' ' -f1 /proc/uptime 2>/dev/null
+nproc 2>/dev/null || grep -c ^processor /proc/cpuinfo
+cat /proc/loadavg 2>/dev/null
+echo "@@@cpu"
+head -1 /proc/stat; sleep 1; head -1 /proc/stat
+echo "@@@memoria"
+cat /proc/meminfo
+echo "@@@discos"
+df -P -k 2>/dev/null
+echo "@@@inodos"
+df -P -i 2>/dev/null
+echo "@@@procesos"
+ps -eo pid,user,pcpu,rss,etimes,comm --sort=-rss 2>/dev/null | head -13
+echo "@@@procesos_cpu"
+ps -eo pid,user,pcpu,rss,etimes,comm --sort=-pcpu 2>/dev/null | head -9
+echo "@@@puertos"
+cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk '$4=="0A"{print $2}'
+echo "@@@docker"
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  docker ps -a --format '{{.Names}}|{{.Image}}|{{.State}}|{{.Status}}' 2>/dev/null
+  echo "@@@docker_inspect"
+  ids=$(docker ps -aq 2>/dev/null)
+  [ -n "$ids" ] && docker inspect -f '{{.Name}}|{{.RestartCount}}|{{.State.OOMKilled}}|{{.HostConfig.RestartPolicy.Name}}' $ids 2>/dev/null
+  echo "@@@docker_stats"
+  docker stats --no-stream --format '{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}|{{.MemPerc}}' 2>/dev/null
+else
+  echo "SIN_DOCKER"
+fi
+echo "@@@vigilar"
+__VIGILAR__
+echo "@@@accesos"
+last -n 8 -w 2>/dev/null | head -8
+echo "@@@fin"
+'''
+
+
+def script_para(srv):
+    lineas = []
+    for i, v in enumerate(srv.get("vigilar") or []):
+        ruta = str(v.get("ruta") or "").strip()
+        if not ruta:
+            continue
+        q = shlex.quote(ruta)
+        lineas.append(
+            f'p={q}; p="${{p/#\\~/$HOME}}"; '
+            f'if [ -d "$p" ]; then t=$(find "$p" -maxdepth 2 -type f -printf "%T@\\n" 2>/dev/null | sort -n | tail -1); '
+            f'elif [ -e "$p" ]; then t=$(stat -c %Y "$p" 2>/dev/null); else t=NOEXISTE; fi; echo "V|{i}|${{t:-VACIA}}"')
+    return SCRIPT_BASE.replace("__VIGILAR__", "\n".join(lineas) or "true")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Configuración
+# ─────────────────────────────────────────────────────────────────────────────
+def cargar():
+    global SERVIDORES
+    try:
+        with open(RUTA_CFG) as f:
+            SERVIDORES = json.load(f).get("servidores", [])
+    except FileNotFoundError:
+        SERVIDORES = []
+    except Exception as e:
+        log("servidores.json ilegible:", e)
+        SERVIDORES = []
+
+
+def guardar_cfg():
+    tmp = RUTA_CFG + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump({"servidores": SERVIDORES}, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, RUTA_CFG)
+    os.chmod(RUTA_CFG, 0o600)
+
+
+RE_HOST = re.compile(r"^[A-Za-z0-9.\-:]+$")
+RE_USER = re.compile(r"^[A-Za-z0-9._\-]+$")
+
+
+def limpiar_srv(b, existente=None):
+    s = dict(existente or {})
+    s["id"] = (existente or {}).get("id") or uuid.uuid4().hex[:10]
+    s["nombre"] = str(b.get("nombre") or "").strip()[:60]
+    s["host"] = str(b.get("host") or "").strip()
+    s["usuario"] = str(b.get("usuario") or "").strip()
+    s["puerto"] = int(b.get("puerto") or 22)
+    s["llave"] = str(b.get("llave") or "").strip()
+    s["notas"] = str(b.get("notas") or "").strip()[:300]
+    s["intervalo"] = max(1, min(60, int(b.get("intervalo") or 5)))
+    s["vigilar"] = []
+    for v in (b.get("vigilar") or [])[:15]:
+        ruta = str(v.get("ruta") or "").strip()
+        if ruta:
+            s["vigilar"].append({"nombre": str(v.get("nombre") or ruta).strip()[:60], "ruta": ruta[:300],
+                                 "horas": max(1, min(24 * 60, float(v.get("horas") or 26)))})
+    if not s["nombre"]:
+        s["nombre"] = s["host"]
+    if not RE_HOST.match(s["host"]):
+        raise ValueError("El host debe ser una IP o un dominio (sin http://).")
+    if not RE_USER.match(s["usuario"]):
+        raise ValueError("Escribe el usuario SSH (sólo letras, números, punto, guion).")
+    if not (1 <= s["puerto"] <= 65535):
+        raise ValueError("Puerto inválido.")
+    return s
+
+
+def llaves_disponibles():
+    base = os.path.expanduser("~/.ssh")
+    out = []
+    try:
+        for n in sorted(os.listdir(base)):
+            p = os.path.join(base, n)
+            if n.endswith(".pub") or n.startswith("known_hosts") or n in ("config", "authorized_keys") \
+                    or n.startswith("cm-") or not os.path.isfile(p):
+                continue
+            try:
+                with open(p, "rb") as f:
+                    cab = f.read(60)
+            except Exception:
+                continue
+            if b"PRIVATE KEY" in cab:
+                out.append("~/.ssh/" + n)
+    except FileNotFoundError:
+        pass
+    return out
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SSH
+# ─────────────────────────────────────────────────────────────────────────────
+def traducir_error(err, rc):
+    e = err or ""
+    if "IDENTIFICATION HAS CHANGED" in e:
+        return ("La identidad del servidor CAMBIÓ desde la última vez. Puede ser una reinstalación o un ataque. "
+                "Revísalo antes de seguir (ssh-keygen -R host).")
+    if "Permission denied" in e:
+        return "El servidor rechazó la llave. ¿Está autorizada en ~/.ssh/authorized_keys de ese usuario?"
+    if "bad permissions" in e or "UNPROTECTED PRIVATE KEY" in e:
+        return "La llave tiene permisos demasiado abiertos. Arréglalo con: chmod 600 <llave>"
+    if "No such file" in e or "not accessible" in e:
+        return "No encuentro el archivo de la llave en esta Mac."
+    if "Could not resolve" in e:
+        return "No se encuentra ese host (revisa la IP o el dominio)."
+    if "Connection refused" in e:
+        return "El puerto está cerrado. ¿Es el puerto SSH correcto?"
+    if "timed out" in e or rc == 255 and not e.strip():
+        return "El servidor no responde (host o puerto incorrecto, firewall, o sin conexión)."
+    if "passphrase" in e.lower():
+        return "La llave tiene contraseña. Agrégala al llavero con: ssh-add --apple-use-keychain <llave>"
+    if rc == -9:
+        return "La revisión tardó demasiado y se canceló."
+    lin = [x for x in e.strip().splitlines() if x.strip() and "setlocale" not in x and "post-quantum" not in x
+           and "warning" not in x.lower()]
+    return (lin[-1] if lin else f"Error de SSH (código {rc}).")[:300]
+
+
+def ssh(srv, script, timeout=60):
+    llave = os.path.expanduser(srv.get("llave") or "")
+    cmd = ["/usr/bin/ssh", "-p", str(srv["puerto"]), "-o", "BatchMode=yes", "-o", "ConnectTimeout=12",
+           "-o", "StrictHostKeyChecking=accept-new", "-o", "ServerAliveInterval=10", "-o", "LogLevel=ERROR",
+           "-o", "ControlMaster=auto", "-o", "ControlPath=" + os.path.expanduser("~/.ssh/cm-mdr-%C"),
+           "-o", "ControlPersist=15m"]
+    if llave:
+        cmd += ["-i", llave, "-o", "IdentitiesOnly=yes"]
+    cmd += [f"{srv['usuario']}@{srv['host']}", "bash -s"]
+    env = dict(os.environ)
+    env.update({"LC_ALL": "C", "LANG": "C"})
+    env.pop("LC_CTYPE", None)
+    try:
+        r = subprocess.run(cmd, input=script, capture_output=True, text=True, timeout=timeout, env=env)
+        return r.returncode, r.stdout, r.stderr
+    except subprocess.TimeoutExpired:
+        return -9, "", "timeout"
+    except Exception as e:
+        return -1, "", str(e)
+
+
+def probar(srv):
+    llave = os.path.expanduser(srv.get("llave") or "")
+    if llave and not os.path.isfile(llave):
+        return {"ok": False, "mensaje": f"No existe la llave {srv.get('llave')} en esta Mac."}
+    t0 = time.time()
+    rc, out, err = ssh(srv, 'echo OK_MDR; hostname; uname -sr; ( . /etc/os-release 2>/dev/null && echo "$PRETTY_NAME" ); '
+                            'command -v docker >/dev/null && (docker info >/dev/null 2>&1 && echo DOCKER_SI || echo DOCKER_SIN_PERMISO) || echo DOCKER_NO',
+                       timeout=25)
+    if "OK_MDR" not in out:
+        return {"ok": False, "mensaje": traducir_error(err, rc)}
+    lin = out.split("OK_MDR", 1)[1].strip().splitlines()
+    docker = {"DOCKER_SI": "sí (lo puede leer)", "DOCKER_SIN_PERMISO": "instalado, pero este usuario no tiene permiso",
+              "DOCKER_NO": "no instalado"}.get(lin[-1] if lin else "", "?")
+    return {"ok": True, "mensaje": f"Conectado en {time.time() - t0:.1f} s",
+            "host": lin[0] if lin else "", "kernel": lin[1] if len(lin) > 1 else "",
+            "so": lin[2] if len(lin) > 3 else "", "docker": docker}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Lectura de la salida
+# ─────────────────────────────────────────────────────────────────────────────
+def secciones(texto):
+    out, cur = {}, None
+    for l in texto.splitlines():
+        if l.startswith("@@@"):
+            cur = l[3:].strip()
+            out[cur] = []
+        elif cur:
+            out[cur].append(l.rstrip())
+    return out
+
+
+MONTAJES_FUERA = ("/dev", "/sys", "/proc", "/run", "/snap", "/var/lib/docker", "/var/lib/containers", "/boot/efi")
+FS_FUERA = ("tmpfs", "devtmpfs", "overlay", "shm", "squashfs", "udev", "none", "cgroup")
+
+
+def leer_df(lineas):
+    out = []
+    for l in lineas[1:]:
+        p = l.split()
+        if len(p) < 6:
+            continue
+        fs, tot, usado, libre, pct, mnt = p[0], p[1], p[2], p[3], p[4], " ".join(p[5:])
+        if fs.split("/")[-1] in FS_FUERA or fs in FS_FUERA or fs.startswith("/dev/loop"):
+            continue
+        if any(mnt == m or mnt.startswith(m + "/") for m in MONTAJES_FUERA):
+            continue
+        try:
+            out.append({"fs": fs, "total": int(tot), "usado": int(usado), "libre": int(libre),
+                        "pct": float(pct.rstrip("%")) if pct.rstrip("%").replace(".", "").isdigit() else None,
+                        "montaje": mnt})
+        except ValueError:
+            continue
+    vistos, final = {}, []
+    for d in sorted(out, key=lambda x: len(x["montaje"])):
+        if d["fs"] in vistos:
+            vistos[d["fs"]]["tambien"] = vistos[d["fs"]].get("tambien", []) + [d["montaje"]]
+            continue
+        vistos[d["fs"]] = d
+        final.append(d)
+    return final
+
+
+def hex_ip(h):
+    if len(h) == 8:
+        b = bytes.fromhex(h)[::-1]
+        return ".".join(str(x) for x in b)
+    if len(h) == 32:
+        if h == "0" * 32:
+            return "::"
+        if h == "00000000000000000000000001000000":
+            return "::1"
+        if h.startswith("0000000000000000FFFF0000"):
+            return hex_ip(h[24:])
+        return "ipv6"
+    return h
+
+
+def leer_puertos(lineas):
+    vistos = {}
+    for l in lineas:
+        if ":" not in l:
+            continue
+        ip_h, port_h = l.split(":")
+        try:
+            port = int(port_h, 16)
+        except ValueError:
+            continue
+        ip = hex_ip(ip_h)
+        if ip in ("0.0.0.0", "::"):
+            alcance = "publico"
+        elif ip.startswith("127.") or ip == "::1":
+            alcance = "local"
+        else:
+            alcance = "interfaz"
+        k = (port, alcance)
+        if k not in vistos:
+            vistos[k] = {"puerto": port, "ip": ip, "alcance": alcance,
+                         "servicio": PUERTOS_CONOCIDOS.get(port, ""),
+                         "sensible": port in SENSIBLES and alcance == "publico"}
+    return sorted(vistos.values(), key=lambda x: (x["alcance"] != "publico", x["puerto"]))
+
+
+def leer_proc(lineas):
+    out = []
+    for l in lineas[1:]:
+        p = l.split(None, 5)
+        if len(p) < 6:
+            continue
+        try:
+            out.append({"pid": int(p[0]), "usuario": p[1], "cpu": float(p[2]), "mem_mb": round(int(p[3]) / 1024),
+                        "segundos": int(p[4]), "comando": p[5]})
+        except ValueError:
+            continue
+    return out
+
+
+def leer(srv, texto):
+    sec = secciones(texto)
+    snap = {"ts": time.time()}
+    s = sec.get("sistema", [])
+    try:
+        snap["sistema"] = {"hostname": s[0], "kernel": s[1], "so": s[2],
+                           "uptime": float(s[3]), "cpus": int(s[4])}
+        la = s[5].split()
+        snap["carga"] = [float(la[0]), float(la[1]), float(la[2])]
+        snap["procesos_total"] = la[3].split("/")[-1] if len(la) > 3 else None
+    except (IndexError, ValueError):
+        snap.setdefault("sistema", {})
+    c = sec.get("cpu", [])
+    if len(c) >= 2:
+        a = [int(x) for x in c[0].split()[1:]]
+        b = [int(x) for x in c[1].split()[1:]]
+        d = [y - x for x, y in zip(a, b)]
+        tot = sum(d) or 1
+        snap["cpu"] = round(100 * (1 - (d[3] + (d[4] if len(d) > 4 else 0)) / tot), 1)
+        snap["iowait"] = round(100 * (d[4] if len(d) > 4 else 0) / tot, 1)
+        snap["steal"] = round(100 * (d[7] if len(d) > 7 else 0) / tot, 1)
+    mi = {}
+    for l in sec.get("memoria", []):
+        m = re.match(r"(\w+):\s+(\d+)", l)
+        if m:
+            mi[m.group(1)] = int(m.group(2))
+    if mi.get("MemTotal"):
+        disp = mi.get("MemAvailable", mi.get("MemFree", 0) + mi.get("Buffers", 0) + mi.get("Cached", 0))
+        snap["memoria"] = {"total_mb": round(mi["MemTotal"] / 1024), "disponible_mb": round(disp / 1024),
+                           "disponible_pct": round(100 * disp / mi["MemTotal"], 1),
+                           "swap_total_mb": round(mi.get("SwapTotal", 0) / 1024),
+                           "swap_usado_mb": round((mi.get("SwapTotal", 0) - mi.get("SwapFree", 0)) / 1024)}
+        st = mi.get("SwapTotal", 0)
+        snap["memoria"]["swap_pct"] = round(100 * (st - mi.get("SwapFree", 0)) / st, 1) if st else 0.0
+    snap["discos"] = leer_df(sec.get("discos", []))
+    ino = {d["montaje"]: d["pct"] for d in leer_df(sec.get("inodos", []))}
+    for d in snap["discos"]:
+        d["inodos_pct"] = ino.get(d["montaje"])
+    snap["procesos"] = leer_proc(sec.get("procesos", []))
+    snap["procesos_cpu"] = leer_proc(sec.get("procesos_cpu", []))
+    snap["puertos"] = leer_puertos(sec.get("puertos", []))
+    dk = sec.get("docker", [])
+    if dk and dk[0].strip() == "SIN_DOCKER":
+        snap["docker"] = None
+    else:
+        cont = {}
+        for l in dk:
+            p = l.split("|")
+            if len(p) >= 4:
+                cont[p[0]] = {"nombre": p[0], "imagen": p[1], "estado": p[2], "detalle": p[3]}
+        for l in sec.get("docker_inspect", []):
+            p = l.split("|")
+            if len(p) >= 4:
+                n = p[0].lstrip("/")
+                if n in cont:
+                    cont[n].update({"reinicios": int(p[1]) if p[1].isdigit() else 0, "oom": p[2] == "true",
+                                    "politica": p[3]})
+        for l in sec.get("docker_stats", []):
+            p = l.split("|")
+            if len(p) >= 4 and p[0] in cont:
+                cont[p[0]].update({"cpu": p[1], "mem": p[2], "mem_pct": p[3]})
+        snap["docker"] = sorted(cont.values(), key=lambda x: (x["estado"] == "running", x["nombre"]))
+    vig = []
+    vals = {}
+    for l in sec.get("vigilar", []):
+        p = l.split("|", 2)
+        if len(p) == 3 and p[0] == "V":
+            vals[int(p[1])] = p[2]
+    for i, v in enumerate(srv.get("vigilar") or []):
+        raw = vals.get(i)
+        item = {"nombre": v["nombre"], "ruta": v["ruta"], "horas": v["horas"], "edad_h": None, "estado": "?"}
+        if raw == "NOEXISTE":
+            item["estado"] = "no existe"
+        elif raw == "VACIA":
+            item["estado"] = "carpeta vacía"
+        elif raw:
+            try:
+                item["edad_h"] = round((time.time() - float(raw)) / 3600, 1)
+                item["estado"] = "ok" if item["edad_h"] <= v["horas"] else "atrasado"
+            except ValueError:
+                pass
+        vig.append(item)
+    snap["vigilar"] = vig
+    snap["accesos"] = [l for l in sec.get("accesos", []) if l.strip() and not l.startswith("wtmp")]
+    return snap
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Evaluación
+# ─────────────────────────────────────────────────────────────────────────────
+def grado(v, k):
+    if v is None:
+        return None
+    r = REF[k]
+    th = r["th"]
+    if r.get("higher"):
+        for i, t in enumerate(th):
+            if v >= t:
+                return i
+        return 3
+    for i, t in enumerate(th):
+        if v < t:
+            return i
+    return 3
+
+
+def evaluar(srv, snap, previo=None):
+    al = []
+
+    def alerta(n, txt):
+        al.append({"nivel": n, "texto": txt})
+
+    met = {}
+    if snap.get("discos"):
+        peor = max(snap["discos"], key=lambda d: d["pct"] or 0)
+        met["disco"] = peor["pct"]
+        for d in snap["discos"]:
+            g = grado(d["pct"], "disco")
+            if g is not None and g >= 2:
+                libre = d["libre"] / 1048576
+                alerta(g, f"Disco {d['montaje']} al {d['pct']:.0f}% (quedan {libre:.1f} GB)")
+            gi = grado(d.get("inodos_pct"), "inodos")
+            if gi is not None and gi >= 2:
+                alerta(gi, f"Inodos de {d['montaje']} al {d['inodos_pct']:.0f}%: demasiados archivos pequeños")
+    m = snap.get("memoria") or {}
+    if m:
+        met["ram"] = m["disponible_pct"]
+        met["swap"] = m["swap_pct"]
+        g = grado(m["disponible_pct"], "ram")
+        if g >= 2:
+            alerta(g, f"RAM disponible sólo {m['disponible_mb']} MB ({m['disponible_pct']:.0f}%)")
+        g = grado(m["swap_pct"], "swap")
+        if g >= 2:
+            alerta(g, f"Swap usado al {m['swap_pct']:.0f}% ({m['swap_usado_mb']} MB)")
+    cpus = (snap.get("sistema") or {}).get("cpus") or 1
+    if snap.get("carga"):
+        met["carga"] = round(snap["carga"][1] / cpus, 2)
+        g = grado(met["carga"], "carga")
+        if g >= 2:
+            alerta(g, f"Carga alta: {snap['carga'][1]:.2f} con {cpus} CPU")
+    if snap.get("cpu") is not None:
+        met["cpu"] = snap["cpu"]
+        g = grado(snap["cpu"], "cpu")
+        if g >= 2:
+            alerta(g, f"CPU al {snap['cpu']:.0f}%")
+    if (snap.get("iowait") or 0) >= 20:
+        alerta(2, f"El disco está saturado: {snap['iowait']:.0f}% del tiempo la CPU espera al disco")
+    if (snap.get("steal") or 0) >= 15:
+        alerta(2, f"El proveedor le quita CPU a este VPS ({snap['steal']:.0f}% steal)")
+    prev_cont = {c["nombre"]: c for c in ((previo or {}).get("docker") or [])}
+    for c in snap.get("docker") or []:
+        if c["estado"] != "running":
+            if c.get("politica") in ("always", "unless-stopped"):
+                alerta(3, f"Contenedor {c['nombre']} está {c['estado']} y debería estar corriendo")
+            elif c["estado"] in ("restarting", "dead"):
+                alerta(3, f"Contenedor {c['nombre']}: {c['estado']}")
+        if c.get("oom"):
+            alerta(3, f"Contenedor {c['nombre']} se quedó sin memoria (OOM)")
+        p = prev_cont.get(c["nombre"])
+        if p and c.get("reinicios", 0) > p.get("reinicios", 0):
+            c["reinicio_nuevo"] = c["reinicios"] - p.get("reinicios", 0)
+    for p in snap.get("puertos") or []:
+        if p["sensible"]:
+            alerta(2, f"{p['servicio'] or 'Servicio'} (puerto {p['puerto']}) escucha en todas las redes: "
+                      f"verifica que el firewall lo bloquee")
+    for v in snap.get("vigilar") or []:
+        if v["estado"] == "atrasado":
+            alerta(3, f"«{v['nombre']}» no se actualiza desde hace {v['edad_h']:.0f} h (máximo {v['horas']:.0f} h)")
+        elif v["estado"] in ("no existe", "carpeta vacía"):
+            alerta(3, f"«{v['nombre']}»: {v['estado']} ({v['ruta']})")
+    nivel = max([a["nivel"] for a in al] + [0])
+    if nivel == 0:
+        gs = [grado(met.get(k), k) for k in ("disco", "ram", "swap", "carga", "cpu") if met.get(k) is not None]
+        nivel = 1 if any(g == 1 for g in gs if g is not None) else 0
+    al.sort(key=lambda a: -a["nivel"])
+    return {"nivel": nivel, "alertas": al, "metricas": met}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Ciclo de revisión
+# ─────────────────────────────────────────────────────────────────────────────
+def revisar(srv):
+    sid = srv["id"]
+    with LOCK:
+        st = ESTADO.setdefault(sid, {})
+        if st.get("corriendo"):
+            return
+        st["corriendo"] = True
+    t0 = time.time()
+    try:
+        llave = os.path.expanduser(srv.get("llave") or "")
+        if not srv.get("llave"):
+            raise RuntimeError("Falta indicar la llave SSH de este servidor.")
+        if not os.path.isfile(llave):
+            raise RuntimeError(f"No existe la llave {srv['llave']} en esta Mac.")
+        rc, out, err = ssh(srv, script_para(srv), timeout=90)
+        if "@@@fin" not in out:
+            raise RuntimeError(traducir_error(err, rc))
+        snap = leer(srv, out)
+        previo = st.get("snap")
+        ev = evaluar(srv, snap, previo)
+        antes = (st.get("eval") or {}).get("nivel")
+        with LOCK:
+            st.update({"snap": snap, "eval": ev, "ts": time.time(), "error": None, "fallos": 0,
+                       "duracion": round(time.time() - t0, 1)})
+        m = ev["metricas"]
+        db_exec("INSERT INTO srv_muestras VALUES (?,?,?,?,?,?,?,?)",
+                (time.time(), sid, m.get("disco"), m.get("ram"), m.get("swap"), m.get("carga"), m.get("cpu"),
+                 ev["nivel"]))
+        if antes is not None and antes < 3 <= ev["nivel"]:
+            db_exec("INSERT INTO eventos VALUES (?,?,?)", (time.time(), "servidor",
+                                                          f"{srv['nombre']}: {ev['alertas'][0]['texto']}"))
+            if avisar:
+                avisar(f"Servidor {srv['nombre']}", ev["alertas"][0]["texto"])
+        elif antes is not None and antes >= 3 > ev["nivel"] and avisar:
+            avisar(f"Servidor {srv['nombre']}", "Se recuperó: ya no hay alertas graves.")
+    except Exception as e:
+        with LOCK:
+            st["fallos"] = st.get("fallos", 0) + 1
+            st["error"] = str(e)
+            st["ts_error"] = time.time()
+        if st["fallos"] == 2:
+            db_exec("INSERT INTO eventos VALUES (?,?,?)", (time.time(), "servidor", f"{srv['nombre']}: {e}"))
+            if avisar:
+                avisar(f"Servidor {srv['nombre']} no responde", str(e))
+        log("servidor", srv.get("nombre"), "→", e)
+    finally:
+        with LOCK:
+            st["corriendo"] = False
+
+
+def hilo():
+    while True:
+        ahora = time.time()
+        for srv in list(SERVIDORES):
+            st = ESTADO.get(srv["id"], {})
+            ultimo = max(st.get("ts") or 0, st.get("ts_error") or 0)
+            if srv["id"] in PEDIDOS or ahora - ultimo >= srv.get("intervalo", 5) * 60:
+                PEDIDOS.discard(srv["id"])
+                threading.Thread(target=revisar, args=(srv,), daemon=True).start()
+        time.sleep(3)
+
+
+def resumen():
+    out = []
+    for srv in SERVIDORES:
+        st = ESTADO.get(srv["id"], {})
+        snap = st.get("snap") or {}
+        ev = st.get("eval") or {}
+        nivel = ev.get("nivel")
+        if st.get("error") and (st.get("ts_error") or 0) >= (st.get("ts") or 0):
+            nivel = 4
+        out.append({
+            "id": srv["id"], "nombre": srv["nombre"], "host": srv["host"], "puerto": srv["puerto"],
+            "usuario": srv["usuario"], "llave": srv.get("llave", ""), "notas": srv.get("notas", ""),
+            "intervalo": srv.get("intervalo", 5), "vigilar": srv.get("vigilar", []),
+            "nivel": nivel, "alertas": ev.get("alertas", []), "metricas": ev.get("metricas", {}),
+            "error": st.get("error"), "ts": st.get("ts"), "ts_error": st.get("ts_error"),
+            "corriendo": bool(st.get("corriendo")), "duracion": st.get("duracion"),
+            "sistema": snap.get("sistema"), "carga": snap.get("carga"),
+            "memoria": snap.get("memoria"),
+            "contenedores": None if snap.get("docker") is None else {
+                "total": len(snap["docker"]), "corriendo": sum(1 for c in snap["docker"] if c["estado"] == "running")},
+        })
+    return out
+
+
+def detalle(sid, seg=86400):
+    srv = next((s for s in SERVIDORES if s["id"] == sid), None)
+    if not srv:
+        return None
+    st = ESTADO.get(sid, {})
+    paso = max(60, int(seg / 300))
+    hist = db_all("SELECT CAST(ts/? AS INTEGER)*? AS t, AVG(disco) disco, AVG(ram) ram, AVG(swap) swap, "
+                  "AVG(carga) carga, AVG(cpu) cpu, MAX(nivel) nivel FROM srv_muestras WHERE sid=? AND ts>=? "
+                  "GROUP BY t ORDER BY t", (paso, paso, sid, time.time() - seg))
+    return {"snap": st.get("snap"), "eval": st.get("eval"), "historia": hist, "paso": paso}
+
+
+def iniciar(data_dir, _db_exec, _db_all, _log):
+    global DATA, RUTA_CFG, db_exec, db_all, log
+    DATA = data_dir
+    RUTA_CFG = os.path.join(data_dir, "servidores.json")
+    db_exec, db_all, log = _db_exec, _db_all, _log
+    db_exec("CREATE TABLE IF NOT EXISTS srv_muestras (ts REAL, sid TEXT, disco REAL, ram REAL, swap REAL, "
+            "carga REAL, cpu REAL, nivel INTEGER)")
+    db_exec("CREATE INDEX IF NOT EXISTS i_srv ON srv_muestras(sid, ts)")
+    cargar()
+    threading.Thread(target=hilo, daemon=True).start()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# API (la llama server.py)
+# ─────────────────────────────────────────────────────────────────────────────
+def api_get(ruta, q):
+    if ruta == "/api/servidores":
+        return 200, {"servidores": resumen(), "ref": REF}
+    if ruta == "/api/servidores/detalle":
+        d = detalle((q.get("id") or [""])[0], int((q.get("seg") or ["86400"])[0]))
+        return (200, d) if d else (404, {"error": "no existe"})
+    if ruta == "/api/servidores/script":
+        srv = next((s for s in SERVIDORES if s["id"] == (q.get("id") or [""])[0]), None)
+        return 200, {"script": script_para(srv or {"vigilar": []})}
+    if ruta == "/api/servidores/llaves":
+        return 200, {"llaves": llaves_disponibles()}
+    if ruta == "/api/servidores/exportar":
+        lst = [{k: v for k, v in s.items() if k not in ("id", "llave")} for s in SERVIDORES]
+        return 200, {"monitor_de_red": "servidores", "version": 1, "servidores": lst}
+    return None
+
+
+def api_post(ruta, b):
+    if ruta == "/api/servidores/guardar":
+        try:
+            existente = next((s for s in SERVIDORES if s["id"] == b.get("id")), None)
+            s = limpiar_srv(b, existente)
+        except (ValueError, TypeError) as e:
+            return 400, {"error": str(e)}
+        with LOCK:
+            if existente:
+                SERVIDORES[SERVIDORES.index(existente)] = s
+            else:
+                SERVIDORES.append(s)
+            guardar_cfg()
+        PEDIDOS.add(s["id"])
+        return 200, {"ok": True, "id": s["id"]}
+    if ruta == "/api/servidores/borrar":
+        with LOCK:
+            SERVIDORES[:] = [s for s in SERVIDORES if s["id"] != b.get("id")]
+            ESTADO.pop(b.get("id"), None)
+            guardar_cfg()
+        return 200, {"ok": True}
+    if ruta == "/api/servidores/probar":
+        try:
+            s = limpiar_srv(b)
+        except (ValueError, TypeError) as e:
+            return 400, {"error": str(e)}
+        return 200, probar(s)
+    if ruta == "/api/servidores/actualizar":
+        PEDIDOS.add(b.get("id"))
+        return 200, {"ok": True}
+    if ruta == "/api/servidores/importar":
+        n = 0
+        for x in (b.get("servidores") or [])[:50]:
+            x = dict(x)
+            x.pop("id", None)
+            x["llave"] = ""
+            try:
+                s = limpiar_srv(x)
+            except (ValueError, TypeError):
+                continue
+            with LOCK:
+                SERVIDORES.append(s)
+            n += 1
+        with LOCK:
+            guardar_cfg()
+        return 200, {"ok": True, "importados": n}
+    return None

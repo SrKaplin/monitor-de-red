@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monitor de Red</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" class="logo" aria-hidden="true">
+      <circle cx="6" cy="22" r="3.2"/><circle cx="16" cy="10" r="3.2"/><circle cx="26" cy="20" r="3.2"/>
+      <path d="M8.5 20 13.5 12.2M18.6 11.6l5 6.6" fill="none" stroke-width="2.2" stroke-linecap="round"/>
+    </svg>
+    <div><h1>Monitor de Red</h1><span class="ver" id="ver"></span></div>
+  </div>
+
+  <button class="red-chip" id="redChip" title="Cambiar el nombre de esta red">
+    <span class="red-ico" id="redIco"></span>
+    <span class="red-txt"><b id="redNombre">Detectando red…</b><small id="redSub"></small></span>
+    <span class="lapiz">✎</span>
+  </button>
+
+  <nav class="pestanas" id="pestanas">
+    <button data-v="red" class="on">Red <i class="pdot" id="pdRed"></i></button>
+    <button data-v="servidores">Servidores <i class="pdot" id="pdServ"></i></button>
+    <button data-v="dispositivos">Dispositivos <i class="pnum" id="pdDisp" hidden></i></button>
+  </nav>
+  <div class="spacer"></div>
+  <div class="live" id="live"><span class="dot"></span><span id="liveTxt">Conectando…</span></div>
+  <button class="btn" id="btnReporte">Reporte para el proveedor</button>
+  <button class="btn icono" id="btnAjustes" title="Ajustes">
+    <svg viewBox="0 0 24 24"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+  </button>
+</header>
+
+<main id="vistaRed" class="vista">
+  <!-- Veredicto -->
+  <section class="hero" id="hero">
+    <div class="gauge">
+      <svg viewBox="0 0 120 120">
+        <circle class="g-bg" cx="60" cy="60" r="50"/>
+        <circle class="g-fg" id="gaugeArc" cx="60" cy="60" r="50"/>
+      </svg>
+      <div class="g-centro"><div class="g-num" id="score">—</div><div class="g-txt" id="scoreTxt">calificación</div></div>
+    </div>
+    <div class="veredicto">
+      <div class="nivel-pill" id="diagNivel">Midiendo</div>
+      <h2 id="diagTitulo">Juntando las primeras mediciones…</h2>
+      <p id="diagDetalle">En unos segundos sabrás cómo está tu red y, si algo falla, en qué tramo.</p>
+      <div class="accion" id="diagAccionBox" hidden><span class="accion-lbl">Qué hacer</span><span id="diagAccion"></span></div>
+      <ul class="notas" id="diagNotas"></ul>
+    </div>
+  </section>
+
+  <!-- Cadena -->
+  <section class="card">
+    <div class="card-head">
+      <div><h3>El camino de tu conexión</h3>
+      <p class="sub">Cada círculo es un tramo, de tu Mac hasta los servidores. El primer tramo en rojo es donde está la falla.</p></div>
+    </div>
+    <div class="cadena" id="cadena"></div>
+  </section>
+
+  <!-- Tramos -->
+  <section class="tramos" id="tramos"></section>
+
+  <!-- Historial -->
+  <section class="card">
+    <div class="card-head">
+      <div><h3>Historial</h3><p class="sub">Latencia (arriba) y pérdida de paquetes (abajo). Pasa el cursor para ver los valores.</p></div>
+      <div class="seg" id="rangos">
+        <button data-s="900">15 min</button><button data-s="3600" class="on">1 h</button>
+        <button data-s="21600">6 h</button><button data-s="86400">24 h</button><button data-s="604800">7 días</button>
+      </div>
+    </div>
+    <div class="leyenda" id="leyenda"></div>
+    <div class="hist-wrap" id="histWrap">
+      <canvas id="histLat"></canvas>
+      <canvas id="histPerd"></canvas>
+      <div class="tip" id="histTip" hidden></div>
+    </div>
+  </section>
+
+  <div class="dos">
+    <!-- Destinos y webs -->
+    <section class="card">
+      <div class="card-head"><div><h3>Servidores y páginas</h3>
+        <p class="sub">Ping a tus servidores y tiempo que tardan las páginas en empezar a responder.</p></div></div>
+      <div id="destinos" class="filas"></div>
+      <div class="sub-h">Páginas web <span class="leyenda-mini">
+        <i style="--c:var(--c-dns)"></i>DNS <i style="--c:var(--c-con)"></i>Conexión <i style="--c:var(--c-tls)"></i>Seguridad (TLS) <i style="--c:var(--c-srv)"></i>Servidor</span></div>
+      <div id="webs" class="filas"></div>
+    </section>
+
+    <!-- Velocidad -->
+    <section class="card">
+      <div class="card-head"><div><h3>Velocidad</h3><p class="sub">Prueba contra Cloudflare. Usa unos 65 MB de datos.</p></div>
+        <button class="btn" id="btnVel">Medir velocidad</button></div>
+      <div class="vel" id="vel">
+        <div class="vel-box"><div class="vel-lbl">Bajada</div><div class="vel-num" id="velBaj">—</div><div class="vel-u">Mbps</div><div class="vel-niv" id="velBajN"></div></div>
+        <div class="vel-box"><div class="vel-lbl">Subida</div><div class="vel-num" id="velSub">—</div><div class="vel-u">Mbps</div><div class="vel-niv" id="velSubN"></div></div>
+      </div>
+      <div class="vel-fase" id="velFase"></div>
+      <div id="velHist" class="vel-hist"></div>
+    </section>
+  </div>
+
+  <!-- Ruta -->
+  <section class="card">
+    <div class="card-head">
+      <div><h3>Ruta salto por salto hasta <select id="rutaSel"></select></h3>
+      <p class="sub" id="rutaSub">Cada fila es un equipo por el que pasan tus datos. Si un salto pierde paquetes y los siguientes también, ahí empieza la falla.</p></div>
+      <button class="btn" id="btnRuta">Analizar ruta</button>
+    </div>
+    <div class="ruta" id="ruta"></div>
+  </section>
+
+  <div class="dos">
+    <section class="card">
+      <div class="card-head"><div><h3>Incidentes</h3><p class="sub">Cada vez que un tramo falló al menos 10 segundos.</p></div>
+        <button class="btn sutil" id="btnBorrarInc">Limpiar</button></div>
+      <div id="incidentes" class="lista"></div>
+    </section>
+    <section class="card">
+      <div class="card-head"><div><h3>Cambios de red</h3><p class="sub">Cuando te conectas o desconectas de una red.</p></div></div>
+      <div id="eventos" class="lista"></div>
+    </section>
+  </div>
+
+  <!-- Referencias -->
+  <section class="card">
+    <div class="card-head"><div><h3>Parámetros de referencia</h3>
+      <p class="sub">Con estos rangos la app califica cada tramo. Lo más grave es la pérdida: desde 1% ya se nota en videollamadas y páginas.</p></div></div>
+    <div class="refs" id="refs"></div>
+    <div class="glosario">
+      <div><b>Latencia</b> Lo que tarda un paquete en ir y volver, en milisegundos (ms). Menos es mejor.</div>
+      <div><b>Pérdida</b> Porcentaje de paquetes que nunca regresan. Cada uno perdido obliga a reintentar y la página se congela.</div>
+      <div><b>Variación</b> Qué tanto cambia la latencia de un momento a otro (jitter). Si es alta, el audio y el video se cortan.</div>
+      <div><b>Señal Wi-Fi</b> En dBm: −40 es excelente, −70 es débil. <b>SNR</b> es qué tanto sobresale la señal sobre el ruido.</div>
+      <div><b>DNS</b> El servicio que traduce nombres (google.com) a direcciones. Si es lento, todo tarda en empezar.</div>
+      <div><b>Tiempo de respuesta</b> De una página: desde que la pides hasta que llega el primer dato (TTFB).</div>
+    </div>
+  </section>
+
+  <footer class="pie" id="pie"></footer>
+</main>
+
+<!-- Ajustes -->
+<dialog id="dlgAjustes" class="dlg">
+  <form method="dialog" class="dlg-in" id="frmAjustes">
+    <div class="dlg-head"><h3>Ajustes</h3><button class="x" value="cancel" aria-label="Cerrar">×</button></div>
+    <div class="dlg-body">
+      <label class="campo"><span>Nombre de esta red</span>
+        <input id="cfgRed" placeholder="Ej. Casa, Oficina, Hotel Punta Cana" maxlength="60">
+        <small>Se recuerda por el router; cuando vuelvas a conectarte aquí, aparece con este nombre.</small></label>
+      <div class="cfg-grupo"><div class="cfg-tit">Referencias de internet <small>Servidores grandes para saber si internet funciona.</small></div>
+        <div id="cfgInternet"></div><button type="button" class="btn sutil" data-add="internet">+ Agregar</button></div>
+      <div class="cfg-grupo"><div class="cfg-tit">Servidores a vigilar <small>Tus VPS o cualquier IP / dominio (ping).</small></div>
+        <div id="cfgDestinos"></div><button type="button" class="btn sutil" data-add="destinos">+ Agregar</button></div>
+      <div class="cfg-grupo"><div class="cfg-tit">Páginas web <small>Se mide cuánto tardan en responder, cada 30 s.</small></div>
+        <div id="cfgWebs"></div><button type="button" class="btn sutil" data-add="webs">+ Agregar</button></div>
+      <label class="campo"><span>Ruta a analizar automáticamente</span>
+        <input id="cfgRuta" placeholder="IP o dominio"><small>Se traza cada 5 minutos.</small></label>
+    </div>
+    <div class="dlg-pie"><button class="btn sutil" value="cancel">Cancelar</button><button class="btn primario" id="btnGuardar" value="default">Guardar</button></div>
+  </form>
+</dialog>
+
+<!-- Reporte -->
+<dialog id="dlgReporte" class="dlg ancho">
+  <div class="dlg-in">
+    <div class="dlg-head"><h3>Reporte para el proveedor</h3><button class="x" id="repCerrar" aria-label="Cerrar">×</button></div>
+    <div class="dlg-body">
+      <p class="sub">Texto listo para pegar en un ticket o un correo a tu proveedor de internet o de hosting.</p>
+      <div class="seg" id="repHoras"><button data-h="1">1 h</button><button data-h="6">6 h</button><button data-h="24" class="on">24 h</button><button data-h="72">3 días</button><button data-h="168">7 días</button></div>
+      <textarea id="repTexto" readonly spellcheck="false"></textarea>
+    </div>
+    <div class="dlg-pie"><a class="btn sutil" id="repBajar" href="#">Descargar .txt</a><button class="btn primario" id="repCopiar">Copiar</button></div>
+  </div>
+</dialog>
+
+<!-- ═══════════════ SERVIDORES ═══════════════ -->
+<main id="vistaServ" class="vista" hidden>
+  <section class="vista-head">
+    <div><h2>Servidores</h2>
+      <p class="sub">Revisión por SSH de <b>sólo lectura</b> cada pocos minutos: disco, memoria, carga, contenedores, puertos abiertos y que los respaldos estén al día. No instala ni modifica nada.</p></div>
+    <div class="acciones">
+      <button class="btn sutil" id="btnSrvImportar">Importar</button>
+      <button class="btn sutil" id="btnSrvExportar">Exportar</button>
+      <button class="btn primario" id="btnSrvNuevo">+ Agregar servidor</button>
+    </div>
+  </section>
+  <section class="srv-grid" id="srvLista"></section>
+  <section class="card srv-detalle" id="srvDetalle" hidden></section>
+  <input type="file" id="srvArchivo" accept=".json,application/json" hidden>
+</main>
+
+<!-- ═══════════════ DISPOSITIVOS ═══════════════ -->
+<main id="vistaDisp" class="vista" hidden>
+  <section class="vista-head">
+    <div><h2>Dispositivos</h2>
+      <p class="sub">Todo lo que está conectado a tu red y a esta Mac, con lo que cada equipo dice de sí mismo.</p></div>
+    <div class="seg" id="dispModo"><button data-m="red" class="on">En tu red <span id="dispCuenta"></span></button><button data-m="mac">Conectados a esta Mac</button></div>
+  </section>
+
+  <section id="dispRed">
+    <div class="card disp-barra">
+      <div class="disp-info" id="dispInfo">—</div>
+      <input id="dispBuscar" placeholder="Buscar nombre, IP, MAC, fabricante…">
+      <select id="dispFiltro" title="Mostrar">
+        <option value="todos">Todos</option><option value="linea">En línea ahora</option>
+        <option value="fuera">Desconectados</option>
+        <option value="nuevos">Nuevos sin revisar</option><option value="desconocidos">Sin identificar</option>
+      </select>
+      <select id="dispAgrupar" title="Agrupar">
+        <option value="tipo">Agrupar por tipo</option><option value="fabricante">Agrupar por fabricante</option>
+        <option value="modelo">Agrupar por modelo</option><option value="estado">Agrupar por estado</option>
+        <option value="ninguno">Sin agrupar</option>
+      </select>
+      <button class="btn" id="btnRouter" title="Leer los nombres que conoce tu router">Router</button>
+      <button class="btn primario" id="btnEscanear">Escanear ahora</button>
+    </div>
+    <div class="tipo-chips" id="dispTipos"></div>
+    <div class="disp-grid" id="dispLista"></div>
+  </section>
+
+  <section id="dispMac" hidden>
+    <div class="card disp-barra">
+      <div class="disp-info" id="macInfo">Bluetooth, USB, Thunderbolt, pantallas, audio, cámaras, impresoras y batería. Haz clic en un número de serie para copiarlo.</div>
+      <button class="btn" id="btnMacActualizar">Actualizar</button>
+    </div>
+    <div id="macCats"></div>
+  </section>
+</main>
+
+<!-- Editor de servidor -->
+<dialog id="dlgSrv" class="dlg ancho">
+  <form method="dialog" class="dlg-in" id="frmSrv">
+    <div class="dlg-head"><h3 id="srvTitulo">Agregar servidor</h3><button class="x" value="cancel" aria-label="Cerrar">×</button></div>
+    <div class="dlg-body">
+      <div class="aviso-caja">La app <b>nunca guarda contraseñas</b>: se conecta con una <b>llave SSH</b> que ya esté autorizada en el servidor.
+        ¿Aún no tienes? En la Terminal: <code>ssh-keygen -t ed25519</code> y luego <code>ssh-copy-id -p PUERTO usuario@servidor</code>.</div>
+      <div class="grid2">
+        <label class="campo"><span>Nombre</span><input id="srvNombre" placeholder="Ej. Servidor de la oficina" maxlength="60"></label>
+        <label class="campo"><span>Host (IP o dominio)</span><input id="srvHost" placeholder="203.0.113.10 o servidor.midominio.com"></label>
+        <label class="campo"><span>Usuario SSH</span><input id="srvUsuario" placeholder="usuario"></label>
+        <label class="campo"><span>Puerto SSH</span><input id="srvPuerto" type="number" min="1" max="65535" value="22"></label>
+        <label class="campo"><span>Llave SSH (en esta Mac)</span><input id="srvLlave" list="srvLlaves" placeholder="~/.ssh/id_ed25519"><datalist id="srvLlaves"></datalist></label>
+        <label class="campo"><span>Revisar cada (minutos)</span><input id="srvIntervalo" type="number" min="1" max="60" value="5"></label>
+      </div>
+      <label class="campo"><span>Notas</span><input id="srvNotas" placeholder="Qué corre aquí, quién lo administra…" maxlength="300"></label>
+      <div class="cfg-grupo"><div class="cfg-tit">Archivos o carpetas que deben actualizarse
+        <small>Ej. la carpeta de respaldos: si su archivo más nuevo es más viejo que las horas indicadas, se marca en rojo.</small></div>
+        <div id="srvVigilar"></div><button type="button" class="btn sutil" id="btnVigilarAdd">+ Agregar</button></div>
+      <div class="prueba" id="srvPrueba" hidden></div>
+    </div>
+    <div class="dlg-pie">
+      <button type="button" class="btn sutil peligro" id="btnSrvBorrar" hidden>Quitar servidor</button>
+      <div class="spacer"></div>
+      <button type="button" class="btn" id="btnSrvProbar">Probar conexión</button>
+      <button class="btn sutil" value="cancel">Cancelar</button>
+      <button class="btn primario" value="default">Guardar</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Qué se ejecuta -->
+<dialog id="dlgScript" class="dlg ancho">
+  <div class="dlg-in">
+    <div class="dlg-head"><h3>Lo que se ejecuta en el servidor</h3><button class="x" id="scriptCerrar" aria-label="Cerrar">×</button></div>
+    <div class="dlg-body"><p class="sub">Sólo comandos de lectura. Se envía por SSH en cada revisión; no se guarda nada en el servidor.</p>
+      <textarea id="scriptTexto" readonly spellcheck="false"></textarea></div>
+  </div>
+</dialog>
+
+<!-- Detalle de un dispositivo -->
+<dialog id="dlgDisp" class="dlg ancho">
+  <div class="dlg-in">
+    <div class="dlg-head"><h3 id="dispTitulo">Dispositivo</h3><button class="x" id="dispCerrar" aria-label="Cerrar">×</button></div>
+    <div class="dlg-body" id="dispCuerpo"></div>
+    <div class="dlg-pie">
+      <button class="btn sutil peligro" id="btnDispOlvidar">Olvidar</button>
+      <div class="spacer"></div>
+      <button class="btn" id="btnDispAnalizar">Analizar a fondo</button>
+      <button class="btn primario" id="btnDispGuardar">Guardar</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- Router -->
+<dialog id="dlgRouter" class="dlg">
+  <form method="dialog" class="dlg-in" id="frmRouter">
+    <div class="dlg-head"><h3>Nombres desde el router</h3><button class="x" value="cancel" aria-label="Cerrar">×</button></div>
+    <div class="dlg-body">
+      <p class="sub" style="margin:0">Tu router sabe el nombre que cada equipo le da al conectarse (por ejemplo «iPhone de Ana»).
+        Con eso se identifican los equipos con MAC privada. También muestra si van por cable o Wi-Fi y con qué señal.</p>
+      <div id="routerEstado" class="prueba"></div>
+      <div id="routerCampos">
+        <div class="grid2">
+          <label class="campo"><span>Usuario administrador</span><input id="routerUsuario" value="admin" autocomplete="username"></label>
+          <label class="campo"><span>Contraseña</span><input id="routerClave" type="password" autocomplete="current-password"></label>
+        </div>
+        <small class="dim">La contraseña se guarda en el <b>Llavero de macOS</b>, no en archivos. La app sólo lee la lista de equipos; no cambia nada del router.
+          Si la contraseña es incorrecta, deja de intentar (el router bloquea tras varios fallos).</small>
+      </div>
+    </div>
+    <div class="dlg-pie">
+      <button type="button" class="btn sutil peligro" id="btnRouterOlvidar" hidden>Olvidar contraseña</button>
+      <div class="spacer"></div>
+      <button class="btn sutil" value="cancel">Cerrar</button>
+      <button class="btn primario" id="btnRouterConectar" value="default">Conectar</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toasts" id="toasts"></div>
+<script src="app.js"></script>
+<script src="servidores.js"></script>
+<script src="dispositivos.js"></script>
+</body>
+</html>

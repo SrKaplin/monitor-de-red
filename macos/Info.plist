@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Monitor de Red</string>
+  <key>CFBundleDisplayName</key><string>Monitor de Red</string>
+  <key>CFBundleIdentifier</key><string>mx.pirotecnia.monitorred</string>
+  <key>CFBundleExecutable</key><string>MonitorDeRed</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.0.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSHumanReadableCopyright</key><string>Pirotecnia Internacional</string>
+  <key>NSDesktopFolderUsageDescription</key><string>Monitor de Red guarda su historial en la carpeta del proyecto en tu Escritorio.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Monitor de Red mide la conexión con tu router y tu red local.</string>
+  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+  <key>MonitorAppDir</key><string>__APPDIR__</string>
+</dict>
+</plist>

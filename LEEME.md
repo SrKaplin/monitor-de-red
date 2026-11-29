@@ -1,0 +1,108 @@
+# Monitor de Red
+
+Monitorea cualquier red a la que esté conectada la Mac (Wi-Fi o cable) y dice **en qué tramo falla**:
+tu Wi-Fi, tu router, tu proveedor de internet, el DNS o el camino a un servidor (como el VPS).
+
+## Abrir
+**Monitor de Red.app**: arrástrala al Dock. La primera vez, o si cambia `macos/main.swift`, créala con
+doble clic en **`construir-app.command`**.
+
+- **Cerrar la ventana no detiene las mediciones**: sigue en el Dock juntando historial. Para detenerla: **Cmd+Q**.
+- El ícono del Dock muestra **•** (regular), **!** (mal) o **✕** (caído), y llega una notificación de macOS
+  cuando la red se cae y cuando se recupera.
+
+## Qué mide
+
+| Tramo | Cómo | Cada |
+|---|---|---|
+| Señal Wi-Fi | dBm, ruido, SNR y canal (`system_profiler`) | 30 s |
+| Router | ping al router de la red actual | 1 s |
+| Proveedor | ping al primer equipo público del proveedor (se descubre con traceroute) | 1 s |
+| Internet | ping a Cloudflare (1.1.1.1) y Google (8.8.8.8) | 1 s |
+| DNS | tiempo de respuesta del DNS de la red | 5 s |
+| Servidores | **conexión TCP real** (puerto 443) + ping | 3 s / 1 s |
+| Páginas web | tiempo de respuesta desglosado (DNS, conexión, TLS, servidor) | 30 s |
+| Ruta | traceroute con el dueño de cada salto (Totalplay, Cogent…); se acumulan varias trazas | 5 min |
+| Velocidad | bajada y subida contra Cloudflare (sólo cuando la pides) | — |
+
+**Cómo decide dónde está la falla:** el primer tramo que falla *y* arrastra a los siguientes es el culpable.
+Si un tramo responde mal al ping pero lo de adelante va bien, sólo limita el ping y no se culpa.
+
+**Por qué los servidores se miden por TCP:** muchos hostings le dan baja prioridad al ping. El VPS llegó a
+marcar 90% de pérdida por ping cuando la pérdida real de conexiones era 0–36%. La pérdida real es la de
+conexiones TCP que tardan 1 s o más, es decir, que tuvieron que reintentarse.
+
+## Parámetros de referencia
+Están en `app/server.py` (diccionario `REF`) y se muestran en la app. Ejemplos:
+
+- Pérdida hacia internet: < 0.5% excelente · 0.5–1.5% bien · 1.5–4% regular · ≥ 4% mal
+- Latencia a internet: < 25 ms excelente · 25–50 bien · 50–100 regular · ≥ 100 mal
+- Señal Wi-Fi: ≥ −55 dBm excelente · −55 a −67 bien · −67 a −75 regular · < −75 mal
+
+## Cada red se recuerda
+La red se identifica por la MAC de su router. Ponle nombre con el botón de la red (arriba a la izquierda):
+"Casa", "Oficina", "Hotel…". El historial y los incidentes quedan etiquetados con ese nombre.
+
+## Pestaña Servidores
+Vigila servidores Linux por **SSH de sólo lectura** (no instala ni modifica nada; botón «Ver qué se ejecuta»).
+Cada usuario carga los suyos con **+ Agregar servidor**: host, usuario, puerto y **llave SSH de su Mac**
+(la app nunca guarda contraseñas). «Probar conexión» explica en español cualquier error.
+
+- Cada 5 min (configurable): disco e inodos, RAM, swap, carga, CPU (incluye espera de disco y *steal*),
+  contenedores Docker (estado, reinicios, memoria), puertos abiertos (marca en rojo bases de datos expuestas),
+  procesos que más consumen y últimos accesos.
+- **Archivos vigilados**: rutas que deben actualizarse (ej. carpeta de respaldos); si el archivo más nuevo
+  es más viejo que las horas indicadas, alerta.
+- Historial (6 h / 24 h / 7 días) y notificación de macOS cuando un servidor pasa a «Mal» o deja de responder.
+- **Compartir con otra persona** (ej. Ángel): «Exportar» genera un JSON **sin llaves**; quien lo importe
+  edita cada servidor para indicar su propia llave. Sus servidores viven en `app/data/servidores.json`
+  (permisos 600), separados por usuario.
+
+## Pestaña Dispositivos
+- **En tu red**: cada 10 min (y al cambiar de red) barre la subred, lee la tabla ARP, pregunta nombres por
+  Bonjour y DNS inverso, y saca el fabricante por la MAC (base de Wireshark, se baja sola). Reconoce
+  bocinas (HomePod, Bose SoundTouch), Apple TV, impresoras, cámaras, teléfonos, etc. Marca **NUEVO** a los
+  equipos que aparecen después del primer escaneo y avisa con notificación. «Analizar a fondo» revisa sus
+  puertos y el título de su página de administración. Puedes nombrar cada equipo y marcarlo como conocido.
+- **Conectados a esta Mac**: Bluetooth (conectados, emparejados y los que están cerca con su señal), USB,
+  Thunderbolt, pantallas, audio, cámaras, impresoras y batería, con números de serie y firmware cuando el
+  equipo los reporta (clic para copiar).
+- Los iPhone/Android modernos usan **MAC privada** (aleatoria): por eso no muestran fabricante.
+- **Botón Router** (por ahora routers ASUS / ZenWiFi / AiMesh): con el usuario y contraseña de administrador,
+  la app lee la lista de clientes del router: el nombre que cada equipo da al conectarse (identifica las MAC
+  privadas), si va por cable o Wi-Fi 2.4/5 GHz, señal y velocidad. La contraseña vive en el **Llavero de macOS**
+  (servicio `MonitorDeRed-router`); se conecta por HTTPS (8443) si el router lo permite; sólo lee. Si la
+  contraseña falla deja de intentar (los ASUS bloquean tras ~5 fallos) hasta que la corrijas. Configuración por red
+  en `app/data/routers.json` (sin contraseña).
+- **Pistas extra**: el TTL del ping sugiere el sistema (64 = Apple/Android/Linux, 128 = Windows, 255 = chips de
+  casa inteligente) y UPnP da nombre, modelo y número de serie de televisores, bocinas y nodos del router.
+
+## Reporte para el proveedor
+El botón **Reporte para el proveedor** arma un texto con el resumen por tramo, los incidentes y la ruta
+salto por salto marcando dónde empieza la pérdida, listo para pegar en un ticket.
+
+## Estructura
+```
+Monitor de Red/
+├─ Monitor de Red.app        ← app nativa (se genera con construir-app.command)
+├─ construir-app.command     ← compila la app (Swift + WebKit)
+├─ macos/                    ← main.swift, Info.plist, icono.swift (dibuja el ícono)
+└─ app/
+   ├─ server.py              ← motor de mediciones de red + servidor local (Python, sin dependencias)
+   ├─ servidores.py          ← pestaña Servidores (SSH de sólo lectura)
+   ├─ dispositivos.py        ← pestaña Dispositivos (red local + esta Mac)
+   ├─ routers.py             ← lista de clientes del router (ASUS) con contraseña en el Llavero
+   ├─ static/                ← interfaz (index.html, styles.css, app.js)
+   └─ data/                  ← config.json, servidores.json, monitor.db (historial), manuf.txt (fabricantes)
+```
+
+## Datos técnicos
+- Interfaz en http://127.0.0.1:8790/ (también abre en el navegador: `python3 app/server.py`).
+- Registro del motor: `~/Library/Logs/MonitorDeRed.log` (menú Visualización → Ver registro del motor).
+- No necesita permisos de administrador. Usa `ping`, `traceroute -I`, `dig`, `curl`, `route`, `arp`,
+  `scutil` y `system_profiler`, que ya trae macOS.
+- Servicios externos: ipinfo.io (proveedor e IP pública), whois.cymru.com (dueño de cada salto),
+  speed.cloudflare.com (sólo en la prueba de velocidad) y wireshark.org (base de fabricantes, cada 60 días).
+- **Para pasarle la app a alguien**: copia la carpeta sin `app/data/` (ahí están tu historial y tus servidores)
+  y que corra `construir-app.command` en su Mac.
+- macOS oculta el nombre del Wi-Fi (SSID) sin permiso de ubicación; por eso la red se nombra a mano.

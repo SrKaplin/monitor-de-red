@@ -1,0 +1,7 @@
+# Datos personales de cada usuario: historial, servidores, redes, caché. NUNCA al repo.
+app/data/
+# Se genera con construir-app.command
+Monitor de Red.app/
+__pycache__/
+*.pyc
+.DS_Store

@@ -1,0 +1,334 @@
+/* Monitor de Red — pestaña Servidores (usa los ayudantes de app.js: $, $$, esc, api, toast, NIV, ncol…) */
+"use strict";
+
+const Srv = (() => {
+  let datos = { servidores: [], ref: {} };
+  let abierto = store.get("srvAbierto", null);
+  let abrirPrimero = location.hash === "#servidores-detalle";
+  let rangoDet = 86400;
+  let timer = null;
+  let editando = null;
+
+  const pctTxt = v => v === null || v === undefined ? "—" : Math.round(v) + "%";
+  const gb = kb => kb === null || kb === undefined ? "—" : (kb / 1048576 >= 100 ? Math.round(kb / 1048576) : (kb / 1048576).toFixed(1)) + " GB";
+  const mbTxt = mb => mb >= 1024 ? (mb / 1024).toFixed(1) + " GB" : mb + " MB";
+  function nivelRef(k, v) {
+    const r = datos.ref[k]; if (!r || v === null || v === undefined) return null;
+    return nivelDe(v, r.th, r.higher);
+  }
+  function tiempoArriba(s) {
+    if (!s) return "—";
+    const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600);
+    return d ? `${d} días ${h} h` : `${h} h ${Math.floor((s % 3600) / 60)} min`;
+  }
+
+  async function cargar() {
+    try { datos = await api("/api/servidores"); render(); } catch (e) { /* el indicador "en vivo" ya avisa */ }
+  }
+
+  function anillo(valor, etiqueta, nivel, sub) {
+    const C = 2 * Math.PI * 26, v = valor === null || valor === undefined ? 0 : Math.max(0, Math.min(100, valor));
+    return `<div class="anillo" style="--nc:${ncol(nivel)}">
+      <svg viewBox="0 0 64 64"><circle class="a-bg" cx="32" cy="32" r="26"/><circle class="a-fg" cx="32" cy="32" r="26"
+        style="stroke-dasharray:${C};stroke-dashoffset:${C * (1 - v / 100)}"/></svg>
+      <div class="a-val">${valor === null || valor === undefined ? "—" : Math.round(valor) + "<small>%</small>"}</div>
+      <div class="a-lbl">${etiqueta}</div>${sub ? `<div class="a-sub">${sub}</div>` : ""}</div>`;
+  }
+
+  function tarjeta(s) {
+    const m = s.metricas || {}, mem = s.memoria || {};
+    const ramUsada = m.ram === undefined || m.ram === null ? null : 100 - m.ram;
+    const cont = s.contenedores;
+    const err = s.error && (s.ts_error || 0) >= (s.ts || 0);
+    const cuando = s.corriendo ? "revisando…" : (s.ts ? "revisado " + hace(s.ts) : (err ? "" : "esperando la primera revisión…"));
+    const alertas = (s.alertas || []).slice(0, 3).map(a => `<li style="--nc:${ncol(a.nivel)}">${esc(a.texto)}</li>`).join("");
+    return `<article class="srv${abierto === s.id ? " abierto" : ""}" data-id="${esc(s.id)}" style="--nc:${ncol(s.nivel)}">
+      <header><span class="bol"></span><div class="srv-nom"><b>${esc(s.nombre)}</b><small>${esc(s.usuario)}@${esc(s.host)}:${s.puerto}</small></div>
+        <span class="badge">${s.nivel === null || s.nivel === undefined ? "sin datos" : (s.nivel === 4 ? "No responde" : NIV[s.nivel])}</span></header>
+      ${s.notas ? `<p class="srv-notas">${esc(s.notas)}</p>` : ""}
+      ${err ? `<div class="srv-error">⚠ ${esc(s.error)}</div>` : `
+      <div class="anillos">
+        ${anillo(m.disco, "Disco", nivelRef("disco", m.disco))}
+        ${anillo(ramUsada, "RAM", nivelRef("ram", m.ram), mem.total_mb ? mbTxt(mem.total_mb) : "")}
+        ${anillo(m.swap, "Swap", nivelRef("swap", m.swap))}
+        ${anillo(m.cpu, "CPU", nivelRef("cpu", m.cpu), s.carga ? "carga " + s.carga[1].toFixed(2) : "")}
+      </div>
+      <div class="srv-datos">
+        <span>${cont ? `<b>${cont.corriendo}/${cont.total}</b> contenedores` : "sin Docker"}</span>
+        <span>arriba ${tiempoArriba((s.sistema || {}).uptime)}</span>
+        <span>${esc(((s.sistema || {}).so || "").replace(" (Core)", ""))}</span>
+      </div>`}
+      ${alertas ? `<ul class="srv-alertas">${alertas}</ul>` : (s.ts && !err ? '<div class="srv-ok">✓ Sin alertas</div>' : "")}
+      <footer><span class="cuando">${cuando}</span>
+        <span class="acc"><button class="btn sutil chico" data-acc="actualizar">Actualizar</button>
+        <button class="btn sutil chico" data-acc="editar">Editar</button>
+        <button class="btn chico" data-acc="detalle">${abierto === s.id ? "Ocultar detalle" : "Ver detalle"}</button></span></footer>
+    </article>`;
+  }
+
+  function render() {
+    const lst = datos.servidores || [];
+    $("#srvLista").innerHTML = lst.length ? lst.map(tarjeta).join("") : `
+      <div class="vacio-grande">
+        <div class="vg-ico">${ICO.servidor}</div>
+        <h3>Agrega tu primer servidor</h3>
+        <p>Necesitas: la IP o dominio, el usuario y el puerto SSH, y una llave SSH de esta Mac autorizada en el servidor.
+        Si alguien te compartió su lista, usa <b>Importar</b>.</p>
+        <button class="btn primario" onclick="Srv.nuevo()">+ Agregar servidor</button></div>`;
+    if (abrirPrimero && lst.length) { abierto = lst[0].id; abrirPrimero = false; }
+    if (abierto && !lst.some(s => s.id === abierto)) abierto = null;
+    if (abierto) cargarDetalle(); else $("#srvDetalle").hidden = true;
+    const peor = Math.max(-1, ...lst.map(s => s.nivel ?? -1));
+    $("#pdServ").style.setProperty("--nc", peor < 0 ? "transparent" : ncol(peor));
+  }
+
+  /* ── Detalle ─────────────────────────────────────────────────────────── */
+  async function cargarDetalle() {
+    const id = abierto;
+    try {
+      const d = await api(`/api/servidores/detalle?id=${encodeURIComponent(id)}&seg=${rangoDet}`);
+      if (id !== abierto) return;
+      pintarDetalle(datos.servidores.find(s => s.id === id), d);
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  function barra(pct, nivel) {
+    return `<div class="perd-barra grande" style="--nc:${ncol(nivel)}"><i style="width:${Math.min(100, pct || 0)}%"></i></div>`;
+  }
+
+  function pintarDetalle(s, d) {
+    const el = $("#srvDetalle");
+    if (!s) { el.hidden = true; return; }
+    el.hidden = false;
+    const sn = d.snap;
+    if (!sn) { el.innerHTML = `<div class="vacio">${s.error ? "⚠ " + esc(s.error) : "Aún no hay una revisión completa de este servidor."}</div>`; return; }
+    const si = sn.sistema || {}, mem = sn.memoria || {};
+    const ev = d.eval || {};
+    const discos = (sn.discos || []).map(x => `<div class="kv-fila"><span class="k">${esc(x.montaje)}<small>${esc(x.fs)}</small></span>
+        <span class="v">${barra(x.pct, nivelRef("disco", x.pct))}</span>
+        <span class="n">${pctTxt(x.pct)}<small>${gb(x.usado)} de ${gb(x.total)} · inodos ${pctTxt(x.inodos_pct)}</small></span></div>`).join("");
+    const ramUsadaPct = mem.total_mb ? 100 - mem.disponible_pct : null;
+    const memHtml = mem.total_mb ? `
+      <div class="kv-fila"><span class="k">RAM</span><span class="v">${barra(ramUsadaPct, nivelRef("ram", mem.disponible_pct))}</span>
+        <span class="n">${pctTxt(ramUsadaPct)}<small>libres ${mbTxt(mem.disponible_mb)} de ${mbTxt(mem.total_mb)}</small></span></div>
+      <div class="kv-fila"><span class="k">Swap</span><span class="v">${barra(mem.swap_pct, nivelRef("swap", mem.swap_pct))}</span>
+        <span class="n">${pctTxt(mem.swap_pct)}<small>${mbTxt(mem.swap_usado_mb)} de ${mbTxt(mem.swap_total_mb)}</small></span></div>` : "";
+    const cont = sn.docker === null ? '<div class="vacio">Docker no está instalado o este usuario no puede leerlo.</div>' :
+      `<table class="tabla"><thead><tr><th></th><th>Contenedor</th><th>Imagen</th><th>Estado</th><th>CPU</th><th>Memoria</th><th>Reinicios</th></tr></thead><tbody>
+      ${(sn.docker || []).map(c => {
+        const n = c.estado !== "running" ? (["always", "unless-stopped"].includes(c.politica) ? 3 : 2) : (c.oom ? 3 : 0);
+        return `<tr><td><span class="bol" style="--nc:${ncol(n)}"></span></td><td><b>${esc(c.nombre)}</b></td><td class="dim">${esc(c.imagen)}</td>
+          <td>${esc(c.detalle)}</td><td>${esc(c.cpu || "—")}</td><td>${esc((c.mem || "—").split(" / ")[0])}<small class="dim"> ${esc(c.mem_pct || "")}</small></td>
+          <td>${c.reinicios ?? "—"}${c.reinicio_nuevo ? ` <span class="aviso">+${c.reinicio_nuevo}</span>` : ""}</td></tr>`;
+      }).join("")}</tbody></table>`;
+    const vig = (sn.vigilar || []).length ? (sn.vigilar || []).map(v => {
+      const n = v.estado === "ok" ? 0 : 3;
+      return `<div class="kv-fila"><span class="k"><span><span class="bol" style="--nc:${ncol(n)}"></span> ${esc(v.nombre)}</span><small>${esc(v.ruta)}</small></span>
+        <span class="v dim">máximo ${Math.round(v.horas)} h</span>
+        <span class="n">${v.edad_h !== null ? "hace " + (v.edad_h < 48 ? v.edad_h.toFixed(1) + " h" : Math.round(v.edad_h / 24) + " días") : esc(v.estado)}</span></div>`;
+    }).join("") : '<div class="vacio">Nada vigilado. En «Editar» puedes agregar la carpeta de respaldos para saber si dejaron de correr.</div>';
+    const puertos = (sn.puertos || []).map(p => `<span class="chip ${p.sensible ? "malo" : (p.alcance === "publico" ? "pub" : "loc")}" title="${p.alcance === "publico" ? "Escucha en todas las redes" : "Sólo dentro del servidor"}">${p.puerto}${p.servicio ? " · " + esc(p.servicio) : ""}</span>`).join("");
+    const procs = (lst) => `<table class="tabla"><thead><tr><th>Proceso</th><th>Usuario</th><th>CPU</th><th>Memoria</th><th>Corriendo</th></tr></thead><tbody>
+      ${(lst || []).map(p => `<tr><td><b>${esc(p.comando)}</b></td><td class="dim">${esc(p.usuario)}</td><td>${p.cpu}%</td><td>${p.mem_mb} MB</td><td class="dim">${tiempoArriba(p.segundos)}</td></tr>`).join("")}</tbody></table>`;
+    const alertas = (ev.alertas || []).map(a => `<li style="--nc:${ncol(a.nivel)}">${esc(a.texto)}</li>`).join("");
+
+    el.innerHTML = `
+      <div class="card-head"><div><h3>${esc(s.nombre)} <span class="badge" style="--nc:${ncol(s.nivel)}">${s.nivel === null ? "" : NIV[s.nivel]}</span></h3>
+        <p class="sub">${esc(si.hostname || s.host)} · ${esc(si.so || "")} · ${esc(si.kernel || "")} · ${si.cpus || "?"} CPU · arriba ${tiempoArriba(si.uptime)} · revisión en ${s.duracion ?? "?"} s</p></div>
+        <div class="acciones"><button class="btn sutil chico" data-dacc="script">Ver qué se ejecuta</button>
+        <button class="btn sutil chico" data-dacc="editar">Editar</button><button class="btn chico" data-dacc="actualizar">Actualizar ahora</button></div></div>
+      ${alertas ? `<ul class="srv-alertas grande">${alertas}</ul>` : '<div class="srv-ok">✓ Sin alertas: todo dentro de los parámetros.</div>'}
+      <div class="det-grid">
+        <div class="det-box ancho"><div class="det-tit">Historial <span class="seg mini" id="srvRango">
+          <button data-s="21600" class="${rangoDet === 21600 ? "on" : ""}">6 h</button><button data-s="86400" class="${rangoDet === 86400 ? "on" : ""}">24 h</button>
+          <button data-s="604800" class="${rangoDet === 604800 ? "on" : ""}">7 días</button></span></div>
+          <div class="leyenda-mini"><i style="--c:#5b8cff"></i>Disco <i style="--c:#a78bfa"></i>RAM usada <i style="--c:#f472b6"></i>Swap <i style="--c:#facc15"></i>CPU</div>
+          <canvas id="srvHist"></canvas></div>
+        <div class="det-box"><div class="det-tit">Discos</div>${discos || '<div class="vacio">—</div>'}</div>
+        <div class="det-box"><div class="det-tit">Memoria · carga ${sn.carga ? sn.carga.map(x => x.toFixed(2)).join(" / ") : "—"}
+          <small class="dim">(1, 5 y 15 min)</small></div>${memHtml}
+          <div class="kv-mini"><span>CPU ${pctTxt(sn.cpu)}</span><span>espera de disco ${pctTxt(sn.iowait)}</span><span>steal ${pctTxt(sn.steal)}</span><span>${sn.procesos_total || "?"} procesos</span></div></div>
+        <div class="det-box ancho"><div class="det-tit">Contenedores Docker</div>${cont}</div>
+        <div class="det-box"><div class="det-tit">Archivos vigilados</div>${vig}</div>
+        <div class="det-box"><div class="det-tit">Puertos abiertos <small class="dim">· azul: a internet · gris: sólo interno · rojo: no debería estar abierto a internet</small></div>
+          <div class="chips">${puertos || "—"}</div></div>
+        <div class="det-box"><div class="det-tit">Procesos que más memoria usan</div>${procs(sn.procesos)}</div>
+        <div class="det-box"><div class="det-tit">Procesos que más CPU usan</div>${procs(sn.procesos_cpu)}</div>
+        <div class="det-box ancho"><div class="det-tit">Últimos accesos al servidor</div><pre class="pre">${esc((sn.accesos || []).join("\n") || "—")}</pre></div>
+      </div>`;
+    dibujarHist(d);
+  }
+
+  function dibujarHist(d) {
+    const c = $("#srvHist"); if (!c) return;
+    const { g, w, h } = prepCanvas(c, 170);
+    const izq = 38, der = 8, arr = 8, abj = 20, W = w - izq - der, H = h - arr - abj;
+    const ahora = Date.now() / 1000, t0 = ahora - rangoDet;
+    const X = t => izq + ((t - t0) / rangoDet) * W, Y = v => arr + H - Math.max(0, Math.min(100, v)) / 100 * H;
+    g.clearRect(0, 0, w, h);
+    g.font = "11px -apple-system, sans-serif"; g.fillStyle = "#6b7690"; g.strokeStyle = "rgba(255,255,255,.06)";
+    [0, 25, 50, 75, 100].forEach(v => { const y = Y(v); g.beginPath(); g.moveTo(izq, y); g.lineTo(w - der, y); g.stroke(); g.textAlign = "right"; g.fillText(v + "%", izq - 5, y + 4); });
+    g.textAlign = "center";
+    marcasTiempoRango(t0, ahora).forEach(t => g.fillText(rangoDet > 172800 ? new Date(t * 1000).toLocaleDateString("es-MX", { weekday: "short", day: "numeric" }) : hora(t), X(t), h - 5));
+    const series = [["disco", "#5b8cff", v => v], ["ram", "#a78bfa", v => 100 - v], ["swap", "#f472b6", v => v], ["cpu", "#facc15", v => v]];
+    const pts = d.historia || [];
+    if (!pts.length) { g.textAlign = "center"; g.fillText("El historial se irá llenando con cada revisión.", izq + W / 2, arr + H / 2); return; }
+    series.forEach(([k, col, f]) => {
+      g.strokeStyle = col; g.lineWidth = 1.7; g.beginPath(); let pen = false, tp = null;
+      pts.forEach(p => {
+        if (p[k] === null || (tp !== null && p.t - tp > d.paso * 3)) pen = false;
+        if (p[k] === null) { tp = p.t; return; }
+        const x = X(p.t), y = Y(f(p[k])); pen ? g.lineTo(x, y) : g.moveTo(x, y); pen = true; tp = p.t;
+      });
+      g.stroke();
+    });
+  }
+  function marcasTiempoRango(t0, t1) {
+    const span = t1 - t0, pasos = [1800, 3600, 7200, 10800, 21600, 43200, 86400];
+    const paso = pasos.find(p => span / p <= 7) || 86400, off = new Date().getTimezoneOffset() * 60, out = [];
+    for (let t = Math.ceil((t0 - off) / paso) * paso + off; t <= t1; t += paso) out.push(t);
+    return out;
+  }
+
+  /* ── Editor ──────────────────────────────────────────────────────────── */
+  function filaVigilar(v = {}) {
+    const div = document.createElement("div");
+    div.className = "cfg-fila tres";
+    div.innerHTML = `<input data-k="nombre" placeholder="Nombre (ej. Respaldos)" value="${esc(v.nombre || "")}">
+      <input data-k="ruta" placeholder="Ruta (ej. ~/backups/diarios)" value="${esc(v.ruta || "")}">
+      <input data-k="horas" type="number" min="1" placeholder="horas máx." value="${v.horas ?? 26}" title="Horas máximas sin actualizarse">
+      <button type="button" title="Quitar">×</button>`;
+    div.querySelector("button").onclick = () => div.remove();
+    return div;
+  }
+
+  async function abrirEditor(s) {
+    editando = s ? s.id : null;
+    $("#srvTitulo").textContent = s ? "Editar servidor" : "Agregar servidor";
+    $("#srvNombre").value = s?.nombre || "";
+    $("#srvHost").value = s?.host || "";
+    $("#srvUsuario").value = s?.usuario || "";
+    $("#srvPuerto").value = s?.puerto || 22;
+    $("#srvLlave").value = s?.llave || "";
+    $("#srvIntervalo").value = s?.intervalo || 5;
+    $("#srvNotas").value = s?.notas || "";
+    $("#srvVigilar").innerHTML = "";
+    (s?.vigilar || []).forEach(v => $("#srvVigilar").appendChild(filaVigilar(v)));
+    $("#btnSrvBorrar").hidden = !s;
+    $("#srvPrueba").hidden = true;
+    try {
+      const r = await api("/api/servidores/llaves");
+      $("#srvLlaves").innerHTML = r.llaves.map(k => `<option value="${esc(k)}">`).join("");
+      if (!s && r.llaves.length === 1) $("#srvLlave").value = r.llaves[0];
+    } catch { }
+    $("#dlgSrv").showModal();
+    $("#srvNombre").focus();
+  }
+
+  function leerEditor() {
+    return {
+      id: editando, nombre: $("#srvNombre").value.trim(), host: $("#srvHost").value.trim(), usuario: $("#srvUsuario").value.trim(),
+      puerto: +$("#srvPuerto").value || 22, llave: $("#srvLlave").value.trim(), intervalo: +$("#srvIntervalo").value || 5,
+      notas: $("#srvNotas").value.trim(),
+      vigilar: $$(".cfg-fila", $("#srvVigilar")).map(f => Object.fromEntries($$("input", f).map(i => [i.dataset.k, i.value.trim()]))).filter(v => v.ruta),
+    };
+  }
+
+  async function probar() {
+    const caja = $("#srvPrueba");
+    caja.hidden = false; caja.className = "prueba"; caja.textContent = "Conectando…";
+    $("#btnSrvProbar").disabled = true;
+    try {
+      const r = await api("/api/servidores/probar", leerEditor());
+      caja.className = "prueba " + (r.ok ? "ok" : "mal");
+      caja.innerHTML = r.ok ? `✓ ${esc(r.mensaje)} · <b>${esc(r.host)}</b> · ${esc(r.so || r.kernel)} · Docker: ${esc(r.docker)}` : "✕ " + esc(r.mensaje);
+    } catch (e) { caja.className = "prueba mal"; caja.textContent = "✕ " + e.message; }
+    finally { $("#btnSrvProbar").disabled = false; }
+  }
+
+  async function guardar(ev) {
+    ev.preventDefault();
+    try {
+      const r = await api("/api/servidores/guardar", leerEditor());
+      $("#dlgSrv").close();
+      toast("Servidor guardado. Revisándolo…", "ok");
+      abierto = r.id; store.set("srvAbierto", abierto);
+      setTimeout(cargar, 400);
+    } catch (e) { toast(e.message, "error", 6000); }
+  }
+
+  async function borrar() {
+    if (!editando || !confirm("¿Quitar este servidor del monitor? Su historial se conserva en la base local.")) return;
+    try { await api("/api/servidores/borrar", { id: editando }); $("#dlgSrv").close(); toast("Servidor quitado", "ok"); cargar(); }
+    catch (e) { toast(e.message, "error"); }
+  }
+
+  async function verScript(id) {
+    try {
+      const r = await api("/api/servidores/script?id=" + encodeURIComponent(id || ""));
+      $("#scriptTexto").value = r.script; $("#dlgScript").showModal();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  async function exportar() {
+    try {
+      const r = await api("/api/servidores/exportar");
+      const blob = new Blob([JSON.stringify(r, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = "servidores-monitor-de-red.json";
+      document.body.appendChild(a); a.click(); a.remove();
+      toast("Lista exportada sin llaves ni contraseñas. Quien la importe usará su propia llave.", "ok", 6000);
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  async function importar(archivo) {
+    try {
+      const j = JSON.parse(await archivo.text());
+      const r = await api("/api/servidores/importar", j);
+      toast(`${r.importados} servidor(es) importados. Edita cada uno para indicar tu llave SSH.`, "ok", 7000);
+      cargar();
+    } catch (e) { toast("No pude importar: " + e.message, "error", 6000); }
+  }
+
+  function enlazar() {
+    $("#srvLista").addEventListener("click", e => {
+      const b = e.target.closest("[data-acc]"); if (!b) return;
+      const id = b.closest(".srv").dataset.id, s = datos.servidores.find(x => x.id === id);
+      if (b.dataset.acc === "detalle") { abierto = abierto === id ? null : id; store.set("srvAbierto", abierto); render(); if (abierto) setTimeout(() => $("#srvDetalle").scrollIntoView({ behavior: "smooth", block: "start" }), 120); }
+      if (b.dataset.acc === "editar") abrirEditor(s);
+      if (b.dataset.acc === "actualizar") actualizar(id);
+    });
+    $("#srvDetalle").addEventListener("click", e => {
+      const r = e.target.closest("#srvRango button");
+      if (r) { rangoDet = +r.dataset.s; cargarDetalle(); return; }
+      const b = e.target.closest("[data-dacc]"); if (!b) return;
+      const s = datos.servidores.find(x => x.id === abierto);
+      if (b.dataset.dacc === "script") verScript(abierto);
+      if (b.dataset.dacc === "editar") abrirEditor(s);
+      if (b.dataset.dacc === "actualizar") actualizar(abierto);
+    });
+    $("#btnSrvNuevo").onclick = () => abrirEditor(null);
+    $("#btnVigilarAdd").onclick = () => $("#srvVigilar").appendChild(filaVigilar({}));
+    $("#btnSrvProbar").onclick = probar;
+    $("#btnSrvBorrar").onclick = borrar;
+    $("#frmSrv").addEventListener("submit", e => { if (e.submitter && e.submitter.value === "cancel") return; guardar(e); });
+    $("#scriptCerrar").onclick = () => $("#dlgScript").close();
+    $("#btnSrvExportar").onclick = exportar;
+    $("#btnSrvImportar").onclick = () => $("#srvArchivo").click();
+    $("#srvArchivo").onchange = e => { const f = e.target.files[0]; if (f) importar(f); e.target.value = ""; };
+  }
+
+  async function actualizar(id) {
+    try { await api("/api/servidores/actualizar", { id }); toast("Revisando el servidor…"); setTimeout(cargar, 600); setTimeout(cargar, 4000); }
+    catch (e) { toast(e.message, "error"); }
+  }
+
+  enlazar();
+  cargar();
+  return {
+    nuevo: () => abrirEditor(null),
+    activar() { cargar(); clearInterval(timer); timer = setInterval(cargar, 6000); },
+    desactivar() { clearInterval(timer); timer = setInterval(cargar, 60000); },
+    redibujar() { if (abierto) cargarDetalle(); },
+  };
+})();
