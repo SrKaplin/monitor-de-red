@@ -21,6 +21,7 @@ import sys
 import threading
 import time
 import pty
+import signal
 from collections import deque, Counter
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
@@ -1711,8 +1712,25 @@ class H(BaseHTTPRequestHandler):
             self.enviar(500, {"error": str(e)})
 
 
+def limpiar_hijos():
+    """Detiene pings, dns-sd, ssh… del motor. Sin esto, al cerrar la app los ping seguían corriendo huérfanos."""
+    for p in list(PINGERS.values()):
+        try:
+            p.detener()
+        except Exception:
+            pass
+    subprocess.run(["/usr/bin/pkill", "-P", str(os.getpid())], capture_output=True)
+
+
+def al_terminar(signum, _frame):
+    limpiar_hijos()
+    os._exit(0)
+
+
 def main():
     no_browser = "--no-browser" in sys.argv
+    signal.signal(signal.SIGTERM, al_terminar)      # ⌘Q en la app nativa manda SIGTERM
+    signal.signal(signal.SIGHUP, al_terminar)
     log(f"Monitor de Red {VERSION} — http://127.0.0.1:{PORT}/")
     # cerrar incidentes que quedaron abiertos si la app se cerró
     db_exec("UPDATE incidentes SET fin = inicio WHERE fin IS NULL")
@@ -1721,7 +1739,7 @@ def main():
     servidores.iniciar(DATA, db_exec, db_all, log)
     routers.iniciar(DATA, RED, log)
     dispositivos.iniciar(DATA, RED, ENV, db_exec, db_all, log, avisar)
-    actualizar.iniciar(DATA, log, avisar, lambda: [p.detener() for p in list(PINGERS.values())])
+    actualizar.iniciar(DATA, log, avisar, limpiar_hijos)
     Vigia().start()
     RUTA.start()
     for f in (hilo_dns, hilo_webs, hilo_tcp, hilo_evaluador, hilo_minutos):
@@ -1735,8 +1753,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        for p in list(PINGERS.values()):
-            p.detener()
+        limpiar_hijos()
 
 
 if __name__ == "__main__":
