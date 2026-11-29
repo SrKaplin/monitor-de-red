@@ -1,6 +1,14 @@
 {
-  "version": "1.3.1",
+  "version": "1.3.2",
   "novedades": [
+    {
+      "version": "1.3.2",
+      "fecha": "2026-11-28",
+      "cambios": [
+        "Servidores: la alerta de «disco saturado» ya no salta por una ráfaga de un segundo; se mide 3 s y debe repetirse en dos revisiones seguidas.",
+        "Servidores: los puertos de bases de datos se prueban desde tu Mac. Si de verdad están abiertos a internet la alerta es roja y clara; si el firewall los bloquea, ya no alerta."
+      ]
+    },
     {
       "version": "1.3.1",
       "fecha": "2026-11-28",

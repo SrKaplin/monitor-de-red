@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shlex
+import socket
 import subprocess
 import threading
 import time
@@ -52,7 +53,7 @@ cut -d' ' -f1 /proc/uptime 2>/dev/null
 nproc 2>/dev/null || grep -c ^processor /proc/cpuinfo
 cat /proc/loadavg 2>/dev/null
 echo "@@@cpu"
-head -1 /proc/stat; sleep 1; head -1 /proc/stat
+head -1 /proc/stat; sleep 3; head -1 /proc/stat
 echo "@@@memoria"
 cat /proc/meminfo
 echo "@@@discos"
@@ -446,6 +447,19 @@ def grado(v, k):
     return 3
 
 
+def abierto_desde_aqui(host, puerto, timeout=3):
+    """True = conecta desde esta Mac; False = el firewall lo bloquea; None = no se pudo saber."""
+    if not host:
+        return None
+    try:
+        with socket.create_connection((host, int(puerto)), timeout=timeout):
+            return True
+    except (socket.timeout, ConnectionRefusedError):
+        return False
+    except OSError:
+        return None
+
+
 def evaluar(srv, snap, previo=None):
     al = []
 
@@ -485,10 +499,15 @@ def evaluar(srv, snap, previo=None):
         g = grado(snap["cpu"], "cpu")
         if g >= 2:
             alerta(g, f"CPU al {snap['cpu']:.0f}%")
-    if (snap.get("iowait") or 0) >= 20:
-        alerta(2, f"El disco está saturado: {snap['iowait']:.0f}% del tiempo la CPU espera al disco")
-    if (snap.get("steal") or 0) >= 15:
-        alerta(2, f"El proveedor le quita CPU a este VPS ({snap['steal']:.0f}% steal)")
+    # Espera de disco y steal se miden en 3 s: una ráfaga (un respaldo, una auditoría) no basta para alertar;
+    # sólo si también estaba alta en la revisión anterior.
+    io_prev = (previo or {}).get("iowait") or 0
+    if (snap.get("iowait") or 0) >= 20 and io_prev >= 20:
+        alerta(2, f"El disco está saturado: {snap['iowait']:.0f}% del tiempo la CPU espera al disco "
+                  f"(también {io_prev:.0f}% en la revisión anterior)")
+    st_prev = (previo or {}).get("steal") or 0
+    if (snap.get("steal") or 0) >= 15 and st_prev >= 15:
+        alerta(2, f"El proveedor le quita CPU a este VPS ({snap['steal']:.0f}% steal, sostenido)")
     prev_cont = {c["nombre"]: c for c in ((previo or {}).get("docker") or [])}
     for c in snap.get("docker") or []:
         if c["estado"] != "running":
@@ -503,8 +522,14 @@ def evaluar(srv, snap, previo=None):
             c["reinicio_nuevo"] = c["reinicios"] - p.get("reinicios", 0)
     for p in snap.get("puertos") or []:
         if p["sensible"]:
-            alerta(2, f"{p['servicio'] or 'Servicio'} (puerto {p['puerto']}) escucha en todas las redes: "
-                      f"verifica que el firewall lo bloquee")
+            # ¿El firewall lo tapa? Se prueba desde esta Mac: si conecta, está abierto a internet de verdad.
+            p["desde_fuera"] = abierto_desde_aqui(srv.get("host"), p["puerto"])
+            nombre = p['servicio'] or 'Servicio'
+            if p["desde_fuera"]:
+                alerta(3, f"{nombre} (puerto {p['puerto']}) está ABIERTO a internet: cualquiera puede intentar "
+                          f"entrar. Ciérralo en el firewall o haz que escuche sólo en 127.0.0.1")
+            elif p["desde_fuera"] is None:
+                alerta(2, f"{nombre} (puerto {p['puerto']}) escucha en todas las redes: verifica que el firewall lo bloquee")
     for v in snap.get("vigilar") or []:
         if v["estado"] == "atrasado":
             alerta(3, f"«{v['nombre']}» no se actualiza desde hace {v['edad_h']:.0f} h (máximo {v['horas']:.0f} h)")
