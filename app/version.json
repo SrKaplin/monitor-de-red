@@ -1,0 +1,51 @@
+{
+  "version": "1.5.0",
+  "novedades": [
+    {
+      "version": "1.5.0",
+      "fecha": "2026-12-12",
+      "cambios": [
+        "Dominios: nueva casilla «Importar los dominios nuevos de este servidor cada vez que se abra la app» en «Importar de un servidor». Al abrir, agrega solos los dominios que aparezcan en tu servidor y te avisa cuáles entraron (nunca borra)."
+      ]
+    },
+    {
+      "version": "1.4.0",
+      "fecha": "2026-11-28",
+      "cambios": [
+        "Pestaña nueva «Dominios»: avisa antes de que venza un dominio o su certificado SSL, si un sitio deja de responder y si cambia a dónde apunta.",
+        "Agrega tus dominios pegando una lista o impórtalos directo de tu servidor cPanel (pestaña Servidores)."
+      ]
+    },
+    {
+      "version": "1.3.2",
+      "fecha": "2026-11-28",
+      "cambios": [
+        "Servidores: la alerta de «disco saturado» ya no salta por una ráfaga de un segundo; se mide 3 s y debe repetirse en dos revisiones seguidas.",
+        "Servidores: los puertos de bases de datos se prueban desde tu Mac. Si de verdad están abiertos a internet la alerta es roja y clara; si el firewall los bloquea, ya no alerta."
+      ]
+    },
+    {
+      "version": "1.3.1",
+      "fecha": "2026-11-28",
+      "cambios": [
+        "Al cerrar la app (⌘Q) ya no quedan procesos ping corriendo en segundo plano."
+      ]
+    },
+    {
+      "version": "1.3.0",
+      "fecha": "2026-11-28",
+      "cambios": [
+        "Aviso de «Hay versión nueva»: la app revisa GitHub y se actualiza con un clic, sin tocar tus datos.",
+        "La app arranca vacía para cada usuario: cada quien agrega su red, sus servidores y sus páginas.",
+        "construir-app.command ahora también compila en Mac con procesador Intel."
+      ]
+    },
+    {
+      "version": "1.2.0",
+      "fecha": "2026-11-28",
+      "cambios": [
+        "Pestañas Servidores (SSH de sólo lectura) y Dispositivos (red local, esta Mac y nombres desde el router ASUS)."
+      ]
+    }
+  ]
+}

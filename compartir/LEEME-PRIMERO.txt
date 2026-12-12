@@ -1,0 +1,58 @@
+MONITOR DE RED · versión de prueba
+==================================
+
+Te dice en qué parte falla tu internet: tu Wi-Fi, tu router, tu proveedor, el DNS
+o el camino hacia una página o servidor. También puede vigilar tus servidores,
+tus dominios y los equipos conectados a tu red.
+
+La app llega vacía: tú agregas tus redes, servidores y páginas. Todo lo que guardes
+se queda en TU Mac (carpeta app/data) y no se envía a nadie.
+
+Necesitas: Mac con macOS 12 o más nuevo (Apple Silicon o Intel).
+
+
+INSTALAR (una sola vez)
+-----------------------
+1. Mueve esta carpeta "Monitor de Red" a donde quieras dejarla (por ejemplo, a
+   Documentos). La app y la carpeta "app" deben quedarse juntas.
+
+2. Instala las herramientas de Apple (traen Python, que la app necesita).
+   Abre la app Terminal, pega esto y presiona Enter:
+
+       xcode-select --install
+
+   Acepta la ventana que aparece y espera a que termine (unos minutos).
+   Si dice que ya están instaladas, sigue al paso 3.
+
+3. Abre "Monitor de Red.app".
+   Como no viene de la App Store, la primera vez macOS la bloquea:
+     - Aparece «no se puede verificar el desarrollador». Presiona «Aceptar».
+     - Ve a Configuración del Sistema → Privacidad y seguridad, baja hasta
+       abajo y presiona «Abrir de todos modos» junto a «Monitor de Red».
+     - Vuelve a abrir la app y confirma «Abrir».
+   (En macOS 14 o anterior basta: clic derecho sobre la app → Abrir → Abrir.)
+
+4. Acepta los permisos que pida (notificaciones y red local).
+   Arrastra la app al Dock para tenerla a mano.
+
+
+USO
+---
+- Cerrar la ventana NO detiene las mediciones; sigue juntando historial.
+  Para salir de verdad: Cmd+Q.
+- Ponle nombre a tu red con el botón de arriba a la izquierda ("Casa", "Oficina"…).
+- El LEEME.md dentro de la carpeta explica cada pestaña con detalle.
+
+
+ACTUALIZACIONES
+---------------
+La app avisa sola cuando hay versión nueva; presiona «Actualizar». No borra tus datos.
+Si el aviso dice «Reconstruir», haz doble clic en "construir-app.command"
+(la primera vez: clic derecho → Abrir).
+
+
+SI ALGO FALLA
+-------------
+- «No encontré Python» o la app no arranca → repite el paso 2.
+- Menú Visualización → «Ver registro del motor» muestra qué pasó.
+  Mándale ese texto a quien te compartió la app.
