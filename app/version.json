@@ -1,6 +1,16 @@
 {
-  "version": "1.5.0",
+  "version": "1.6.0",
   "novedades": [
+    {
+      "version": "1.6.0",
+      "fecha": "2026-12-19",
+      "cambios": [
+        "Servidores: revisa que los servicios esenciales (web, base de datos, correo, DNS, SSH, cron…) estén corriendo y avisa si uno se detiene.",
+        "Servidores: avisa de reinicio pendiente, actualizaciones de seguridad, sistema sin soporte y respaldos de cPanel desactivados.",
+        "Servidores: nueva sección Seguridad: llaves SSH autorizadas y accesos exitosos; avisa si aparece una llave o una IP nueva («Son míos» deja de avisar).",
+        "Servidores: intentos fallidos, llaves de root y respaldos de cPanel sin entrar como root, con una regla sudo de sólo lectura (opcional)."
+      ]
+    },
     {
       "version": "1.5.0",
       "fecha": "2026-12-12",

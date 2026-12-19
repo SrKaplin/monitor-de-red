@@ -80,12 +80,16 @@ for u in list(claves):                                    # de una URL, su domin
 GENERICOS = {"", "Cloudflare", "Google", "1.1.1.1", "8.8.8.8", "https://www.google.com/", "www.google.com",
              "Google (referencia)", "root", "ubuntu", "admin", "Casa", "Oficina", "/", "~"}
 claves = {c for c in claves if c not in GENERICOS and len(c) >= 4}
+# El dueño del repo de GitHub es público (de ahí se bajan las actualizaciones): no cuenta como dato personal.
+m = re.search(r'REPO\s*=\s*"([^/"]+)/', open(os.path.join(os.path.dirname(data), "actualizar.py")).read())
+dueno = re.compile(re.escape(m.group(1)), re.I) if m else None
 hallados = []
 for raiz, _, archivos in os.walk(carpeta):
     for a in archivos:
         p = os.path.join(raiz, a)
         try: txt = open(p, "rb").read().decode("utf-8", "ignore")
         except Exception: continue
+        if dueno: txt = dueno.sub("", txt)
         for c in claves:
             if c in txt: hallados.append(f"  {os.path.relpath(p, carpeta)}  ←  «{c}»")
 print(f"  revisé {len(claves)} datos tuyos en el paquete")

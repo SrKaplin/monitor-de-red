@@ -154,9 +154,62 @@ const Srv = (() => {
           <div class="chips">${puertos || "—"}</div></div>
         <div class="det-box"><div class="det-tit">Procesos que más memoria usan</div>${procs(sn.procesos)}</div>
         <div class="det-box"><div class="det-tit">Procesos que más CPU usan</div>${procs(sn.procesos_cpu)}</div>
-        <div class="det-box ancho"><div class="det-tit">Últimos accesos al servidor</div><pre class="pre">${esc((sn.accesos || []).join("\n") || "—")}</pre></div>
+        <div class="det-box ancho"><div class="det-tit">Servicios y mantenimiento</div>${cajaMantenimiento(sn, d)}</div>
+        <div class="det-box ancho"><div class="det-tit">Seguridad ${hayNuevo(sn) ? '<button class="btn chico" data-dacc="reconocer" style="float:right">Son míos: dejar de avisar</button>' : ""}</div>${cajaSeguridad(s, sn, d)}</div>
       </div>`;
     dibujarHist(d);
+  }
+
+  const sinPermiso = (que) => `<div class="vacio">${que}: hace falta entrar como root o agregar los permisos de lectura (abajo).</div>`;
+  const horas = s => s < 3600 ? "hace " + Math.max(1, Math.round(s / 60)) + " min" : (s < 172800 ? "hace " + Math.round(s / 3600) + " h" : "hace " + Math.round(s / 86400) + " días");
+  const hayNuevo = sn => (sn.llaves || []).some(k => k.nueva) || (sn.accesos || []).some(a => a.nueva);
+
+  function cajaMantenimiento(sn, d) {
+    const serv = sn.servicios === null || sn.servicios === undefined ? '<div class="vacio">No pude leer los servicios (¿el servidor usa systemd?).</div>' :
+      `<div class="chips">${sn.servicios.map(x => `<span class="chip ${x.activo ? "ok" : "malo"}" title="${esc(x.unidad)} · ${esc(x.estado)}">${x.activo ? "✓" : "✕"} ${esc(x.nombre)}</span>`).join("")}</div>`;
+    const fall = (sn.servicios_fallidos || []).length ? `<div class="det-sub">Otros servicios con falla</div><div class="chips">${sn.servicios_fallidos.map(f =>
+      `<span class="chip reg" title="${f.arranque === "enabled" ? "Debería arrancar con el servidor" : "No arranca solo; probablemente no se usa"}">${esc(f.unidad)}${f.arranque === "enabled" ? "" : " · deshabilitado"}</span>`).join("")}</div>` : "";
+    const up = sn.actualizaciones, so = d.soporte, rs = sn.respaldos;
+    const fila = (n, txt) => `<div><span class="bol" style="--nc:${n === null ? "var(--txt2)" : ncol(n)}"></span> ${txt}</div>`;
+    const items = [];
+    if (sn.reinicio_pendiente !== null && sn.reinicio_pendiente !== undefined)
+      items.push(fila(sn.reinicio_pendiente ? 2 : 0, sn.reinicio_pendiente ? "<b>Reinicio pendiente</b>: el kernel o librerías base se actualizaron" : "Sin reinicio pendiente"));
+    if (up) items.push(fila(up.seguridad ? 2 : (up.total ? 1 : 0), `<b>${up.total}</b> actualizaciones disponibles${up.seguridad !== null ? `, <b>${up.seguridad}</b> de seguridad` : ""} <small class="dim">(${esc(up.gestor)})</small>`));
+    else if (sn.profunda_ts) items.push(fila(null, "No pude saber si hay actualizaciones"));
+    if (so) items.push(fila(so.vencido ? (so.extendido ? 1 : 2) : 0, so.vencido ? (so.extendido
+      ? `El sistema terminó su soporte normal en ${so.fin}; recibe parches por <b>soporte extendido</b> (TuxCare)`
+      : `<b>El sistema ya no recibe parches de seguridad</b> (fin de soporte ${so.fin})`) : `Sistema con soporte hasta ${so.fin}`));
+    if (rs === "sin_permiso") items.push(fila(null, "Respaldos de cPanel: sin permiso para leerlos (ver Seguridad → permisos de lectura)"));
+    else if (rs) items.push(fila(rs.activos === false ? 2 : 0, rs.activos === false ? `<b>Respaldos automáticos de cPanel desactivados</b>${rs.destino ? ` (destino ${esc(rs.destino)})` : ""}`
+      : `Respaldos de cPanel activos${rs.ultimo ? ` · último: <b>${esc(rs.ultimo)}</b>` : ""}`));
+    const prof = sn.profunda_ts ? `<small class="dim">Actualizaciones, respaldos e intentos fallidos se revisan cada hora (última: ${hace(sn.profunda_ts)}).</small>` : "";
+    return `<div class="det-sub">Servicios esenciales</div>${serv}${fall}<div class="det-sub">Mantenimiento</div><div class="seg-lista">${items.join("") || "—"}</div>${prof}`;
+  }
+
+  function cajaSeguridad(s, sn, d) {
+    const u = sn.usuario || {};
+    const llaves = (sn.llaves || []).length ? `<table class="tabla"><thead><tr><th>Usuario</th><th>Llave</th><th>Tipo</th><th>Huella</th></tr></thead><tbody>
+      ${sn.llaves.map(k => `<tr><td>${esc(k.usuario)}</td><td><b>${esc(k.comentario || "(sin nombre)")}</b>${k.nueva ? '<span class="nueva">NUEVA</span>' : ""}</td>
+        <td class="dim">${esc(k.tipo)} ${k.bits}</td><td class="dim" title="${esc(k.huella)}">${esc(k.huella.slice(0, 19))}…</td></tr>`).join("")}</tbody></table>` : '<div class="vacio">No hay llaves autorizadas que este usuario pueda leer.</div>';
+    const llRoot = sn.llaves_root === "sin_permiso" ? sinPermiso("Llaves de root") : "";
+    const acc = (sn.accesos || []).length ? `<table class="tabla"><thead><tr><th>Usuario</th><th>IP</th><th>Sesiones</th><th>Última</th></tr></thead><tbody>
+      ${sn.accesos.map(a => `<tr><td>${esc(a.usuario)}</td><td><b>${esc(a.ip)}</b>${a.nueva ? '<span class="nueva">IP NUEVA</span>' : ""}</td><td>${a.sesiones}</td><td class="dim">${horas(a.ultimo_hace_s)}</td></tr>`).join("")}</tbody></table>
+      <small class="dim">Sólo sesiones con terminal (las de programas como este monitor no quedan registradas).</small>` : '<div class="vacio">Sin accesos con terminal en los últimos 30 días.</div>';
+    const fb = sn.fallidos;
+    const fall = fb === "sin_permiso" ? sinPermiso("Intentos fallidos") : (fb ? `<div class="seg-cifras">
+        <div><b>${fb.total}</b>intentos fallidos (24 h)</div><div><b>${fb.ips}</b>IP distintas</div><div><b>${fb.root}</b>como root</div></div>
+        ${fb.top_ips.length ? `<div class="kv-mini"><span>Más intentos: ${fb.top_ips.slice(0, 5).map(([ip, n]) => `${esc(ip)} (${n})`).join(" · ")}</span></div>
+        <div class="kv-mini"><span>Usuarios probados: ${fb.top_usuarios.slice(0, 6).map(([us, n]) => `${esc(us)} (${n})`).join(" · ")}</span></div>` : ""}` : '<div class="vacio">Se revisa cada hora.</div>');
+    const docker = (u.grupos || []).includes("docker") && !u.root ? `<div class="kv-mini"><span>ℹ︎ El usuario <b>${esc(u.nombre)}</b> está en el grupo docker: eso equivale a tener acceso de root. Cuida mucho su llave.</span></div>` : "";
+    const faltan = !u.root && (sn.llaves_root === "sin_permiso" || fb === "sin_permiso" || sn.respaldos === "sin_permiso");
+    const permisos = faltan && d.permisos ? `<div class="det-sub">Permisos de lectura (opcional)</div>
+      <div class="aviso-caja">Para ver lo marcado arriba sin entrar como root, quien administra el servidor puede agregar esta regla.
+        Sólo permite <b>leer</b> esos datos con esos comandos exactos. Después marca «Ya agregué los permisos» en <b>Editar</b>.
+        ${s.sudo ? "<br><b>Ya está marcado, pero el servidor aún no da el permiso:</b> revisa que la regla esté igual." : ""}</div>
+      <pre class="pre sudo">${esc(d.permisos)}</pre>` : "";
+    return `<div class="det-sub">Llaves SSH autorizadas</div>${llaves}${llRoot}
+      <div class="det-sub">Accesos exitosos (30 días)</div>${acc}
+      <div class="det-sub">Intentos fallidos</div>${fall}${docker}${permisos}`;
   }
 
   function dibujarHist(d) {
@@ -212,6 +265,7 @@ const Srv = (() => {
     $("#srvLlave").value = s?.llave || "";
     $("#srvIntervalo").value = s?.intervalo || 5;
     $("#srvNotas").value = s?.notas || "";
+    $("#srvSudo").checked = !!s?.sudo;
     $("#srvVigilar").innerHTML = "";
     (s?.vigilar || []).forEach(v => $("#srvVigilar").appendChild(filaVigilar(v)));
     $("#btnSrvBorrar").hidden = !s;
@@ -229,7 +283,7 @@ const Srv = (() => {
     return {
       id: editando, nombre: $("#srvNombre").value.trim(), host: $("#srvHost").value.trim(), usuario: $("#srvUsuario").value.trim(),
       puerto: +$("#srvPuerto").value || 22, llave: $("#srvLlave").value.trim(), intervalo: +$("#srvIntervalo").value || 5,
-      notas: $("#srvNotas").value.trim(),
+      notas: $("#srvNotas").value.trim(), sudo: $("#srvSudo").checked,
       vigilar: $$(".cfg-fila", $("#srvVigilar")).map(f => Object.fromEntries($$("input", f).map(i => [i.dataset.k, i.value.trim()]))).filter(v => v.ruta),
     };
   }
@@ -306,6 +360,7 @@ const Srv = (() => {
       if (b.dataset.dacc === "script") verScript(abierto);
       if (b.dataset.dacc === "editar") abrirEditor(s);
       if (b.dataset.dacc === "actualizar") actualizar(abierto);
+      if (b.dataset.dacc === "reconocer") reconocer(abierto);
     });
     $("#btnSrvNuevo").onclick = () => abrirEditor(null);
     $("#btnVigilarAdd").onclick = () => $("#srvVigilar").appendChild(filaVigilar({}));
@@ -316,6 +371,12 @@ const Srv = (() => {
     $("#btnSrvExportar").onclick = exportar;
     $("#btnSrvImportar").onclick = () => $("#srvArchivo").click();
     $("#srvArchivo").onchange = e => { const f = e.target.files[0]; if (f) importar(f); e.target.value = ""; };
+  }
+
+  async function reconocer(id) {
+    if (!confirm("¿Reconoces todas las llaves y las IP marcadas como nuevas? Dejarán de avisar.")) return;
+    try { await api("/api/servidores/reconocer", { id }); toast("Listo: ya no se avisará de esas llaves e IP.", "ok"); cargar(); }
+    catch (e) { toast(e.message, "error"); }
   }
 
   async function actualizar(id) {

@@ -79,13 +79,89 @@ else
 fi
 echo "@@@vigilar"
 __VIGILAR__
+echo "@@@quien"
+id -un; id -u; id -Gn
+( . /etc/os-release 2>/dev/null; echo "${ID:-?}|${VERSION_ID:-?}" )
+date '+%Y-%m-%d %H:%M:%S'
+echo "@@@rutas"
+for c in lastb ssh-keygen; do echo "$c|$(command -v $c 2>/dev/null)"; done
+[ -x /usr/local/cpanel/bin/whmapi1 ] && echo "whmapi1|/usr/local/cpanel/bin/whmapi1"
+echo "@@@servicios"
+systemctl list-units --type=service --all --no-legend --plain 2>/dev/null | awk '{print $1"|"$3"|"$4}'
+echo "@@@servicios_arranque"
+systemctl list-unit-files --type=service --no-legend 2>/dev/null | awk '{print $1"|"$2}'
+echo "@@@reinicio"
+if command -v needs-restarting >/dev/null 2>&1; then timeout 30 needs-restarting -r >/dev/null 2>&1; echo "$?"
+elif command -v dnf >/dev/null 2>&1; then timeout 30 dnf -q needs-restarting -r >/dev/null 2>&1; echo "$?"
+elif [ -f /var/run/reboot-required ]; then echo 1
+elif command -v apt-get >/dev/null 2>&1; then echo 0
+else echo "?"; fi
+echo "@@@llaves"
+for f in "$HOME/.ssh/authorized_keys" "$HOME/.ssh/authorized_keys2"; do
+  [ -f "$f" ] && ssh-keygen -lf "$f" 2>/dev/null | sed "s/^/$(id -un)|/"
+done
+echo "@@@llaves_root"
+if [ "$(id -u)" = 0 ]; then echo MISMO
+elif [ "$MDR_SUDO" = 1 ]; then sudo -n "$(command -v ssh-keygen)" -lf /root/.ssh/authorized_keys 2>/dev/null || echo SIN_PERMISO
+else echo SIN_PERMISO; fi
 echo "@@@accesos"
-last -n 8 -w 2>/dev/null | head -8
+last -F -w -i -n 400 2>/dev/null | head -400
+__PROFUNDA__
 echo "@@@fin"
 '''
 
+# Lo que tarda más (o casi no cambia) se revisa cada hora, no en cada pasada.
+SCRIPT_PROFUNDA = r'''echo "@@@profunda"
+echo "@@@fallidos"
+L=$(command -v lastb)
+if [ "$(id -u)" = 0 ]; then lastb -F -w -i 2>/dev/null | head -30000
+elif [ "$MDR_SUDO" = 1 ] && sudo -n -l "$L" -F -w -i >/dev/null 2>&1; then sudo -n "$L" -F -w -i 2>/dev/null | head -30000
+else echo SIN_PERMISO; fi
+echo "@@@actualizaciones"
+if command -v yum >/dev/null 2>&1; then
+  t=$(timeout 90 yum -C -q check-update 2>/dev/null | awk 'NF==3 && $2 ~ /[0-9]/' | wc -l)
+  s=$(timeout 90 yum -C -q updateinfo list security 2>/dev/null | wc -l)
+  echo "yum|$t|$s"
+elif command -v apt >/dev/null 2>&1; then
+  l=$(apt list --upgradable 2>/dev/null | grep -c upgradable)
+  s=$(apt list --upgradable 2>/dev/null | grep -c -- '-security')
+  echo "apt|$l|$s"
+else echo "?|?|?"; fi
+echo "@@@respaldos"
+W=/usr/local/cpanel/bin/whmapi1
+if [ ! -x "$W" ]; then echo SIN_CPANEL
+elif [ "$(id -u)" = 0 ]; then $W --output=json backup_config_get 2>/dev/null; echo; echo "@@@respaldos_fechas"; $W --output=json backup_date_list 2>/dev/null
+elif [ "$MDR_SUDO" = 1 ]; then
+  sudo -n $W --output=json backup_config_get 2>/dev/null || echo SIN_PERMISO
+  echo; echo "@@@respaldos_fechas"
+  sudo -n $W --output=json backup_date_list 2>/dev/null || echo SIN_PERMISO
+else echo SIN_PERMISO; fi
+'''
 
-def script_para(srv):
+# Servicios que, si están habilitados y se detienen, tiran sitios, correo o el acceso al servidor.
+ESENCIALES = {
+    "sshd": "SSH", "ssh": "SSH", "nginx": "Nginx", "httpd": "Apache", "apache2": "Apache", "lshttpd": "LiteSpeed",
+    "mysqld": "MySQL", "mysql": "MySQL", "mariadb": "MariaDB", "postgresql": "PostgreSQL",
+    "exim": "Exim (correo saliente)", "exim4": "Exim (correo saliente)", "postfix": "Postfix (correo)",
+    "dovecot": "Dovecot (buzones)", "named": "DNS (named)", "bind9": "DNS (bind)", "pdns": "DNS (PowerDNS)",
+    "docker": "Docker", "cpanel": "cPanel", "cphulkd": "cPHulk", "crond": "Cron", "cron": "Cron",
+    "fail2ban": "Fail2ban", "redis": "Redis", "redis-server": "Redis", "php-fpm": "PHP-FPM",
+    "csf": "Firewall CSF", "lfd": "Firewall LFD", "firewalld": "Firewall", "ufw": "Firewall",
+}
+
+# Fin de soporte normal de cada sistema (sin actualizaciones de seguridad después de esa fecha).
+FIN_SOPORTE = {
+    ("centos", "6"): "2020-11", ("centos", "7"): "2024-06", ("centos", "8"): "2021-12",
+    ("rhel", "7"): "2024-06", ("rhel", "8"): "2029-05", ("rhel", "9"): "2032-05",
+    ("almalinux", "8"): "2029-03", ("almalinux", "9"): "2032-05", ("rocky", "8"): "2029-05", ("rocky", "9"): "2032-05",
+    ("cloudlinux", "7"): "2024-06", ("cloudlinux", "8"): "2029-05",
+    ("ubuntu", "16.04"): "2021-04", ("ubuntu", "18.04"): "2023-05", ("ubuntu", "20.04"): "2025-05",
+    ("ubuntu", "22.04"): "2027-06", ("ubuntu", "24.04"): "2029-05",
+    ("debian", "9"): "2022-06", ("debian", "10"): "2024-06", ("debian", "11"): "2026-08", ("debian", "12"): "2028-06",
+}
+
+
+def script_para(srv, profunda=False):
     lineas = []
     for i, v in enumerate(srv.get("vigilar") or []):
         ruta = str(v.get("ruta") or "").strip()
@@ -96,7 +172,28 @@ def script_para(srv):
             f'p={q}; p="${{p/#\\~/$HOME}}"; '
             f'if [ -d "$p" ]; then t=$(find "$p" -maxdepth 2 -type f -printf "%T@\\n" 2>/dev/null | sort -n | tail -1); '
             f'elif [ -e "$p" ]; then t=$(stat -c %Y "$p" 2>/dev/null); else t=NOEXISTE; fi; echo "V|{i}|${{t:-VACIA}}"')
-    return SCRIPT_BASE.replace("__VIGILAR__", "\n".join(lineas) or "true")
+    # sudo sólo si el usuario dijo que ya dio los permisos: sin ellos, cada intento deja una alerta
+    # de seguridad en el servidor (y un correo a root).
+    sudo = "MDR_SUDO=1\n" if srv.get("sudo") else "MDR_SUDO=0\n"
+    return sudo + (SCRIPT_BASE.replace("__VIGILAR__", "\n".join(lineas) or "true")
+            .replace("__PROFUNDA__", SCRIPT_PROFUNDA if profunda else ""))
+
+
+def permisos_sugeridos(usuario, rutas):
+    """Reglas sudo de SÓLO LECTURA (comandos exactos) para que un usuario normal vea lo que exige root."""
+    cmds = []
+    if rutas.get("lastb"):
+        cmds.append(f"{rutas['lastb']} -F -w -i")
+    if rutas.get("ssh-keygen"):
+        cmds.append(f"{rutas['ssh-keygen']} -lf /root/.ssh/authorized_keys")
+    if rutas.get("whmapi1"):
+        cmds += [f"{rutas['whmapi1']} --output=json backup_config_get",
+                 f"{rutas['whmapi1']} --output=json backup_date_list"]
+    if not cmds or usuario in ("root", ""):
+        return ""
+    return (f"# Créalo en el servidor con:  sudo visudo -f /etc/sudoers.d/monitor-de-red\n"
+            f"# Sólo permite LEER: intentos fallidos, llaves de root y estado de respaldos.\n"
+            f"{usuario} ALL=(root) NOPASSWD: " + ", \\\n    ".join(cmds) + "\n")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -136,6 +233,7 @@ def limpiar_srv(b, existente=None):
     s["llave"] = str(b.get("llave") or "").strip()
     s["notas"] = str(b.get("notas") or "").strip()[:300]
     s["intervalo"] = max(1, min(60, int(b.get("intervalo") or 5)))
+    s["sudo"] = bool(b.get("sudo"))
     s["vigilar"] = []
     for v in (b.get("vigilar") or [])[:15]:
         ruta = str(v.get("ruta") or "").strip()
@@ -424,8 +522,156 @@ def leer(srv, texto):
                 pass
         vig.append(item)
     snap["vigilar"] = vig
-    snap["accesos"] = [l for l in sec.get("accesos", []) if l.strip() and not l.startswith("wtmp")]
+    leer_seguridad(sec, snap)
     return snap
+
+
+# ── Seguridad y mantenimiento ────────────────────────────────────────────────
+MESES = {m: i for i, m in enumerate(("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov",
+                                     "Dec"), 1)}
+RE_LAST = re.compile(r"^(\S+)\s+(\S+)\s+(\S+)\s+\w{3} (\w{3})\s+(\d+) (\d\d):(\d\d):(\d\d) (\d{4})")
+
+
+def leer_last(lineas, ahora_srv):
+    """Salida de last/lastb -F -w -i → [{usuario, ip, hace_s}] (hace_s: segundos antes de la hora del servidor)."""
+    out = []
+    for l in lineas:
+        m = RE_LAST.match(l)
+        if not m or m.group(1) in ("reboot", "shutdown") or m.group(2).startswith("system"):
+            continue
+        try:
+            t = time.mktime((int(m.group(9)), MESES[m.group(4)], int(m.group(5)), int(m.group(6)), int(m.group(7)),
+                             int(m.group(8)), 0, 0, -1))
+        except (KeyError, ValueError, OverflowError):
+            continue
+        out.append({"usuario": m.group(1), "ip": m.group(3), "hace_s": max(0, ahora_srv - t)})
+    return out
+
+
+def leer_llaves(lineas):
+    """ssh-keygen -lf: «4096 SHA256:abc comentario (RSA)» → [{usuario, bits, huella, comentario, tipo}]."""
+    out = []
+    for l in lineas:
+        usuario, _, resto = l.partition("|")
+        m = re.match(r"(\d+)\s+(\S+)\s+(.*?)\s*\((\w+)\)\s*$", resto)
+        if m:
+            com = m.group(3)
+            out.append({"usuario": usuario, "bits": int(m.group(1)), "huella": m.group(2),
+                        "comentario": "" if com == "no comment" else com, "tipo": m.group(4)})
+    return out
+
+
+def _json_de(lineas):
+    try:
+        return json.loads("\n".join(lineas).strip() or "null")
+    except ValueError:
+        return None
+
+
+def leer_seguridad(sec, snap):
+    q = sec.get("quien", [])
+    ahora_srv = time.time()
+    if len(q) >= 5:
+        os_id, _, os_ver = q[3].partition("|")
+        snap["usuario"] = {"nombre": q[0], "root": q[1] == "0", "grupos": q[2].split()}
+        snap["os_id"] = [os_id.lower(), os_ver]
+        try:
+            ahora_srv = time.mktime(time.strptime(q[4], "%Y-%m-%d %H:%M:%S"))
+        except ValueError:
+            pass
+    snap["rutas"] = {k: v for k, _, v in (l.partition("|") for l in sec.get("rutas", [])) if v}
+
+    # Servicios: esenciales habilitados (o corriendo) y cualquier unidad caída
+    arranque = {}
+    for l in sec.get("servicios_arranque", []):
+        u, _, est = l.partition("|")
+        arranque[u.removesuffix(".service")] = est
+    serv, fallidos = [], []
+    for l in sec.get("servicios", []):
+        p = l.split("|")
+        if len(p) < 3:
+            continue
+        u = p[0].removesuffix(".service")
+        if p[1] == "failed":
+            fallidos.append({"unidad": u, "arranque": arranque.get(u, "?")})
+        base = u.split("@")[0]
+        if base in ESENCIALES and (arranque.get(u) == "enabled" or p[1] == "active"):
+            serv.append({"unidad": u, "nombre": ESENCIALES[base], "activo": p[1] == "active", "estado": p[2]})
+    snap["servicios"] = sorted(serv, key=lambda x: (x["activo"], x["nombre"])) if sec.get("servicios") else None
+    snap["servicios_fallidos"] = fallidos
+
+    r = (sec.get("reinicio") or ["?"])[0].strip()
+    snap["reinicio_pendiente"] = {"0": False, "1": True}.get(r)
+
+    if "llaves" in sec:
+        llaves = leer_llaves(sec.get("llaves", []))
+        lr = sec.get("llaves_root", [])
+        if lr and lr[0].strip() == "SIN_PERMISO":
+            snap["llaves_root"] = "sin_permiso"
+        elif lr and lr[0].strip() != "MISMO":
+            llaves += leer_llaves("root|" + l for l in lr)
+            snap["llaves_root"] = "ok"
+        else:
+            snap["llaves_root"] = "ok"
+        snap["llaves"] = llaves
+
+    accesos = {}
+    for a in leer_last(sec.get("accesos", []), ahora_srv):
+        if a["hace_s"] > 30 * 86400:
+            continue
+        k = (a["usuario"], a["ip"])
+        x = accesos.setdefault(k, {"usuario": a["usuario"], "ip": a["ip"], "sesiones": 0,
+                                   "ultimo_hace_s": a["hace_s"], "primero_hace_s": a["hace_s"]})
+        x["sesiones"] += 1
+        x["ultimo_hace_s"] = min(x["ultimo_hace_s"], a["hace_s"])
+        x["primero_hace_s"] = max(x["primero_hace_s"], a["hace_s"])
+    snap["accesos"] = sorted(accesos.values(), key=lambda x: x["ultimo_hace_s"])
+
+    if "profunda" not in sec:
+        return
+    snap["profunda_ts"] = time.time()
+    fb = sec.get("fallidos", [])
+    if fb and fb[0].strip() == "SIN_PERMISO":
+        snap["fallidos"] = "sin_permiso"
+    else:
+        ult = [a for a in leer_last(fb, ahora_srv) if a["hace_s"] <= 86400]
+        por_ip, por_us = {}, {}
+        for a in ult:
+            por_ip[a["ip"]] = por_ip.get(a["ip"], 0) + 1
+            por_us[a["usuario"]] = por_us.get(a["usuario"], 0) + 1
+        top = lambda d: sorted(d.items(), key=lambda x: -x[1])[:8]
+        snap["fallidos"] = {"total": len(ult), "ips": len(por_ip), "top_ips": top(por_ip), "top_usuarios": top(por_us),
+                            "root": por_us.get("root", 0)}
+    up = (sec.get("actualizaciones") or ["?|?|?"])[0].split("|")
+    if len(up) == 3 and up[1].isdigit():
+        snap["actualizaciones"] = {"gestor": up[0], "total": int(up[1]),
+                                   "seguridad": int(up[2]) if up[2].isdigit() else None}
+    else:
+        snap["actualizaciones"] = None
+    rs = sec.get("respaldos", [])
+    if rs and rs[0].strip() == "SIN_CPANEL":
+        snap["respaldos"] = None
+    elif rs and rs[0].strip() == "SIN_PERMISO":
+        snap["respaldos"] = "sin_permiso"
+    else:
+        cfg = _json_de(rs) or {}
+        bc = ((cfg.get("data") or {}).get("backup_config") or {}) if isinstance(cfg, dict) else {}
+        si = lambda v: str(v).lower() in ("1", "yes", "true", "on")
+        fechas = sorted(set(re.findall(r"\d{4}-\d{2}-\d{2}", "\n".join(sec.get("respaldos_fechas", [])))))
+        snap["respaldos"] = {"activos": si(bc.get("BACKUPENABLE")) if bc else None,
+                             "destino": bc.get("BACKUPDIR"), "ultimo": fechas[-1] if fechas else None}
+
+
+def soporte_os(snap):
+    """→ (fecha_fin, vencido, extendido) o None si el sistema no está en la tabla."""
+    oid = snap.get("os_id")
+    if not oid:
+        return None
+    fin = FIN_SOPORTE.get((oid[0], oid[1])) or FIN_SOPORTE.get((oid[0], oid[1].split(".")[0]))
+    if not fin:
+        return None
+    kernel = ((snap.get("sistema") or {}).get("kernel") or "").lower()
+    return fin, time.strftime("%Y-%m") > fin, "tuxcare" in kernel or ".els" in kernel
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -535,6 +781,40 @@ def evaluar(srv, snap, previo=None):
             alerta(3, f"«{v['nombre']}» no se actualiza desde hace {v['edad_h']:.0f} h (máximo {v['horas']:.0f} h)")
         elif v["estado"] in ("no existe", "carpeta vacía"):
             alerta(3, f"«{v['nombre']}»: {v['estado']} ({v['ruta']})")
+    # ── Servicios y mantenimiento
+    for s in snap.get("servicios") or []:
+        if not s["activo"]:
+            alerta(3, f"El servicio {s['nombre']} ({s['unidad']}) está detenido")
+    if snap.get("reinicio_pendiente"):
+        alerta(2, "Hay actualizaciones que requieren reiniciar el servidor")
+    up = snap.get("actualizaciones")
+    if up and up.get("seguridad"):
+        alerta(2, f"{up['seguridad']} actualizaciones de seguridad pendientes")
+    so = soporte_os(snap)
+    if so and so[1] and not so[2]:
+        alerta(2, f"Este sistema ya no recibe parches de seguridad (fin de soporte {so[0]})")
+    rs = snap.get("respaldos")
+    if isinstance(rs, dict):
+        if rs.get("activos") is False:
+            alerta(2, "Los respaldos automáticos de cPanel están desactivados")
+        elif rs.get("activos") and rs.get("ultimo"):
+            dias = (time.time() - time.mktime(time.strptime(rs["ultimo"], "%Y-%m-%d"))) / 86400
+            if dias > 3:
+                alerta(3, f"El último respaldo de cPanel es de hace {dias:.0f} días ({rs['ultimo']})")
+    # ── Seguridad: llaves e IPs que no se habían visto
+    conocido = CONOCIDO.get(srv.get("id"), {})
+    for k in snap.get("llaves") or []:
+        k["nueva"] = bool(conocido) and k["huella"] not in conocido.get("llaves", {})
+        if k["nueva"]:
+            alerta(3, f"Llave SSH nueva en {k['usuario']}: «{k['comentario'] or 'sin nombre'}» ({k['tipo']}). "
+                      "Si no la reconoces, alguien más puede entrar")
+    for a in snap.get("accesos") or []:
+        a["nueva"] = bool(conocido) and a["ip"] not in conocido.get("ips", {})
+        if a["nueva"] and a["ultimo_hace_s"] <= 86400:
+            alerta(2 if a["usuario"] != "root" else 3, f"Acceso de {a['usuario']} desde una IP nueva: {a['ip']}")
+    fb = snap.get("fallidos")
+    if isinstance(fb, dict) and fb["total"] >= 3000:
+        alerta(2, f"{fb['total']} intentos fallidos de entrar en 24 h, desde {fb['ips']} IP")
     nivel = max([a["nivel"] for a in al] + [0])
     if nivel == 0:
         gs = [grado(met.get(k), k) for k in ("disco", "ram", "swap", "carga", "cpu") if met.get(k) is not None]
@@ -546,7 +826,34 @@ def evaluar(srv, snap, previo=None):
 # ─────────────────────────────────────────────────────────────────────────────
 # Ciclo de revisión
 # ─────────────────────────────────────────────────────────────────────────────
-def revisar(srv):
+PROFUNDA_SEG = 3600
+CLAVES_PROFUNDA = ("profunda_ts", "fallidos", "actualizaciones", "respaldos")
+CONOCIDO = {}        # id → {"llaves": {huella: ts}, "ips": {ip: ts}}: lo que el usuario ya aceptó
+
+
+def guardar_conocido():
+    ruta = os.path.join(DATA, "servidores_conocido.json")
+    with open(ruta + ".tmp", "w") as f:
+        json.dump(CONOCIDO, f, indent=1)
+    os.replace(ruta + ".tmp", ruta)
+    os.chmod(ruta, 0o600)
+
+
+def recordar_conocido(sid, snap, solo_si_vacio=False):
+    """La primera revisión acepta todo lo que ya existe; después sólo «Reconocer» agrega."""
+    with LOCK:
+        c = CONOCIDO.get(sid)
+        if solo_si_vacio and c:
+            return
+        c = CONOCIDO.setdefault(sid, {"llaves": {}, "ips": {}})
+        for k in snap.get("llaves") or []:
+            c["llaves"].setdefault(k["huella"], time.time())
+        for a in snap.get("accesos") or []:
+            c["ips"].setdefault(a["ip"], time.time())
+        guardar_conocido()
+
+
+def revisar(srv, forzar=False):
     sid = srv["id"]
     with LOCK:
         st = ESTADO.setdefault(sid, {})
@@ -560,10 +867,17 @@ def revisar(srv):
             raise RuntimeError("Falta indicar la llave SSH de este servidor.")
         if not os.path.isfile(llave):
             raise RuntimeError(f"No existe la llave {srv['llave']} en esta Mac.")
-        rc, out, err = ssh(srv, script_para(srv), timeout=90)
+        profunda = forzar or time.time() - (st.get("ts_profunda") or 0) >= PROFUNDA_SEG
+        rc, out, err = ssh(srv, script_para(srv, profunda), timeout=240 if profunda else 90)
         if "@@@fin" not in out:
             raise RuntimeError(traducir_error(err, rc))
         snap = leer(srv, out)
+        if profunda:
+            st["profunda"] = {k: snap.get(k) for k in CLAVES_PROFUNDA}
+            st["ts_profunda"] = time.time()
+        else:
+            snap.update(st.get("profunda") or {})
+        recordar_conocido(srv["id"], snap, solo_si_vacio=True)
         previo = st.get("snap")
         ev = evaluar(srv, snap, previo)
         antes = (st.get("eval") or {}).get("nivel")
@@ -602,9 +916,10 @@ def hilo():
         for srv in list(SERVIDORES):
             st = ESTADO.get(srv["id"], {})
             ultimo = max(st.get("ts") or 0, st.get("ts_error") or 0)
-            if srv["id"] in PEDIDOS or ahora - ultimo >= srv.get("intervalo", 5) * 60:
+            pedido = srv["id"] in PEDIDOS
+            if pedido or ahora - ultimo >= srv.get("intervalo", 5) * 60:
                 PEDIDOS.discard(srv["id"])
-                threading.Thread(target=revisar, args=(srv,), daemon=True).start()
+                threading.Thread(target=revisar, args=(srv, pedido), daemon=True).start()
         time.sleep(3)
 
 
@@ -620,7 +935,7 @@ def resumen():
         out.append({
             "id": srv["id"], "nombre": srv["nombre"], "host": srv["host"], "puerto": srv["puerto"],
             "usuario": srv["usuario"], "llave": srv.get("llave", ""), "notas": srv.get("notas", ""),
-            "intervalo": srv.get("intervalo", 5), "vigilar": srv.get("vigilar", []),
+            "intervalo": srv.get("intervalo", 5), "vigilar": srv.get("vigilar", []), "sudo": bool(srv.get("sudo")),
             "nivel": nivel, "alertas": ev.get("alertas", []), "metricas": ev.get("metricas", {}),
             "error": st.get("error"), "ts": st.get("ts"), "ts_error": st.get("ts_error"),
             "corriendo": bool(st.get("corriendo")), "duracion": st.get("duracion"),
@@ -641,7 +956,11 @@ def detalle(sid, seg=86400):
     hist = db_all("SELECT CAST(ts/? AS INTEGER)*? AS t, AVG(disco) disco, AVG(ram) ram, AVG(swap) swap, "
                   "AVG(carga) carga, AVG(cpu) cpu, MAX(nivel) nivel FROM srv_muestras WHERE sid=? AND ts>=? "
                   "GROUP BY t ORDER BY t", (paso, paso, sid, time.time() - seg))
-    return {"snap": st.get("snap"), "eval": st.get("eval"), "historia": hist, "paso": paso}
+    snap = st.get("snap") or {}
+    so = soporte_os(snap) if snap else None
+    return {"snap": st.get("snap"), "eval": st.get("eval"), "historia": hist, "paso": paso,
+            "soporte": so and {"fin": so[0], "vencido": so[1], "extendido": so[2]},
+            "permisos": permisos_sugeridos((snap.get("usuario") or {}).get("nombre", ""), snap.get("rutas") or {})}
 
 
 def iniciar(data_dir, _db_exec, _db_all, _log):
@@ -653,6 +972,11 @@ def iniciar(data_dir, _db_exec, _db_all, _log):
             "carga REAL, cpu REAL, nivel INTEGER)")
     db_exec("CREATE INDEX IF NOT EXISTS i_srv ON srv_muestras(sid, ts)")
     cargar()
+    try:
+        with open(os.path.join(DATA, "servidores_conocido.json")) as f:
+            CONOCIDO.update(json.load(f))
+    except (FileNotFoundError, ValueError):
+        pass
     threading.Thread(target=hilo, daemon=True).start()
 
 
@@ -695,6 +1019,8 @@ def api_post(ruta, b):
         with LOCK:
             SERVIDORES[:] = [s for s in SERVIDORES if s["id"] != b.get("id")]
             ESTADO.pop(b.get("id"), None)
+            if CONOCIDO.pop(b.get("id"), None) is not None:
+                guardar_conocido()
             guardar_cfg()
         return 200, {"ok": True}
     if ruta == "/api/servidores/probar":
@@ -703,6 +1029,16 @@ def api_post(ruta, b):
         except (ValueError, TypeError) as e:
             return 400, {"error": str(e)}
         return 200, probar(s)
+    if ruta == "/api/servidores/reconocer":
+        sid = b.get("id")
+        snap = (ESTADO.get(sid) or {}).get("snap")
+        if not snap:
+            return 404, {"error": "Aún no hay una revisión de ese servidor."}
+        recordar_conocido(sid, snap)
+        ev = evaluar(next((x for x in SERVIDORES if x["id"] == sid), {"id": sid}), snap)
+        with LOCK:
+            (ESTADO.get(sid) or {})["eval"] = ev
+        return 200, {"ok": True}
     if ruta == "/api/servidores/actualizar":
         PEDIDOS.add(b.get("id"))
         return 200, {"ok": True}

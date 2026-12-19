@@ -50,7 +50,16 @@ Cada usuario carga los suyos con **+ Agregar servidor**: host, usuario, puerto y
 
 - Cada 5 min (configurable): disco e inodos, RAM, swap, carga, CPU (incluye espera de disco y *steal*),
   contenedores Docker (estado, reinicios, memoria), puertos abiertos (marca en rojo bases de datos expuestas),
-  procesos que más consumen y últimos accesos.
+  procesos que más consumen y **servicios esenciales** (web, base de datos, correo, DNS, SSH, cron…): alerta si uno se detiene.
+- **Mantenimiento** (cada hora): reinicio pendiente, actualizaciones (y cuántas son de seguridad), si el sistema ya no
+  tiene soporte (detecta el soporte extendido TuxCare) y si los respaldos automáticos de cPanel están activos.
+- **Seguridad**: llaves SSH autorizadas y accesos exitosos de los últimos 30 días. La primera revisión acepta lo que ya
+  existe; después **avisa si aparece una llave o una IP nueva** hasta que presiones «Son míos». Datos en
+  `app/data/servidores_conocido.json`.
+- **Lo que exige root** (intentos fallidos, llaves de root, respaldos de cPanel): si entras con un usuario normal, el
+  detalle muestra una regla `sudo` de **sólo lectura** con los comandos exactos. Agrégala en el servidor y marca
+  «Ya agregué los permisos» en Editar. Sin esa casilla la app nunca usa `sudo` (cada intento sin permiso deja una
+  alerta en el servidor y un correo a root).
 - **Archivos vigilados**: rutas que deben actualizarse (ej. carpeta de respaldos); si el archivo más nuevo
   es más viejo que las horas indicadas, alerta.
 - Historial (6 h / 24 h / 7 días) y notificación de macOS cuando un servidor pasa a «Mal» o deja de responder.
