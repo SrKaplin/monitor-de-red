@@ -42,6 +42,16 @@ const Dom = (() => {
     return { n: w.tiempo > 3 ? 1 : 0, t: w.redirige ? "redirige" : "en línea", s: w.redirige ? "→ " + w.redirige : (w.tiempo ? w.tiempo.toFixed(1) + " s" : "") };
   }
 
+  function colCorreo(d) {
+    const co = d.correo || {};
+    if (!co.ts) return { n: null, t: "consultando…", s: "" };
+    const al = (d.alertas || []).filter(a => a.clave === "correo");
+    const n = al.length ? Math.max(...al.map(a => a.nivel)) : 0;
+    if (!(co.mx || []).length && !(co.spf || []).length) return { n: null, t: "sin correo", s: "no tiene MX ni SPF" };
+    const env = co.envio ? (co.envio.resultado === "pass" ? "SPF ✓" : "SPF ✕ " + co.envio.resultado) : ((co.spf || []).length ? "SPF ✓" : "sin SPF");
+    return { n: n >= 2 ? n : (n === 1 ? 1 : 0), t: co.politica ? "DMARC " + co.politica : "sin DMARC", s: env + (co.dkim ? " · DKIM ✓" : "") };
+  }
+
   function celda(c, titulo) {
     return `<div class="dc" style="--nc:${ncol(c.n)}"><span class="dc-t">${titulo}</span>
       <b>${esc(c.t)}</b><small title="${esc(c.s)}">${esc(c.s)}</small></div>`;
@@ -57,6 +67,7 @@ const Dom = (() => {
       ${celda(colRegistro(d), "Dominio")}
       ${celda(colSsl(d), "SSL")}
       ${celda(colWeb(d), "Sitio")}
+      ${celda(colCorreo(d), "Correo")}
       <div class="dc dc-srv"><span class="dc-t">Apunta a</span>${srv}<small>${dn.servidor ? esc((dn.ips || [])[0] || "") : ""}</small></div>
       ${alertas.length ? `<ul class="dom-alertas">${alertas.map(a => `<li style="--nc:${ncol(a.nivel)}">${esc(a.texto)}</li>`).join("")}</ul>` : ""}
     </article>`;
@@ -121,6 +132,10 @@ const Dom = (() => {
     const r = d.registro || {}, s = d.ssl || {}, w = d.web || {}, dn = d.dns || {};
     const base = d.dns_base || [];
     const cambioDns = dn.ips && base.length && dn.ips.join() !== [...base].sort().join();
+    const co = d.correo || {};
+    const cambioCorreo = (d.alertas || []).some(a => a.clave === "correo" && a.texto.startsWith("Cambió"));
+    const RES = { pass: "✓ autorizada", softfail: "✕ softfail (no autorizada)", fail: "✕ fail (rechazada)", neutral: "✕ neutral (sin autorizar)", none: "✕ sin SPF", permerror: "✕ error en el SPF" };
+    const txtLista = l => (l || []).length ? l.map(x => `<div class="correo-txt">${esc(x)}</div>`).join("") : "";
     $("#domDetTit").textContent = dom;
     const notaPrevia = refrescar ? $("#domDetNota")?.value : null;
     $("#domDetCuerpo").innerHTML = `
@@ -146,12 +161,23 @@ const Dom = (() => {
           ["Esperado", base.length ? `<span class="mono">${esc(base.join(", "))}</span>` : ""],
           ["Nameservers", esc((dn.ns || []).join(", "))]])}
           ${cambioDns ? `<button type="button" class="btn chico" id="btnDomAceptarDns">Es correcto: aceptar la IP nueva</button>` : ""}</div>
+        <div class="det-box ancho"><div class="det-tit">Correo</div>${co.ts ? kv([
+          ["MX (recibe)", (co.mx || []).length ? `<span class="mono">${esc(co.mx.join(" · "))}</span>` : "sin MX: este dominio no recibe correo"],
+          ["SPF", txtLista(co.spf) || "sin SPF"],
+          ["IP que envía", co.envio ? `<span class="mono">${esc(co.envio.ip)}</span> (${esc(co.envio.servidor)}) · ${RES[co.envio.resultado] || esc(co.envio.resultado)}` : ""],
+          ["Consultas SPF", co.spf_consultas !== undefined ? `${co.spf_consultas} de 10 permitidas` : ""],
+          ["DMARC", txtLista(co.dmarc) || "sin DMARC"],
+          ["DKIM", co.dkim ? "✓ publicado (selector default)" : "no encontrado con el selector default"],
+          ["Revisado", hace(co.ts)]]) : '<div class="vacio">consultando…</div>'}
+          ${cambioCorreo ? `<button type="button" class="btn chico" id="btnDomAceptarCorreo">Es correcto: aceptar los registros de correo nuevos</button>` : ""}</div>
       </div>
       <label class="campo"><span>Nota</span><input id="domDetNota" maxlength="120" value="${esc(notaPrevia ?? d.nota ?? "")}" placeholder="Ej. cliente, dónde se renueva, quién lo paga…"></label>`;
     const nota = $("#domDetNota");
     nota.onchange = async () => { try { await api("/api/dominios/editar", { dominio: dom, nota: nota.value }); cargar(); } catch (e) { toast(e.message, "error"); } };
     const acc = $("#btnDomAceptarDns");
     if (acc) acc.onclick = async () => { await api("/api/dominios/editar", { dominio: dom, aceptar_dns: true }); toast("IP aceptada", "ok"); cargar(); };
+    const accC = $("#btnDomAceptarCorreo");
+    if (accC) accC.onclick = async () => { await api("/api/dominios/editar", { dominio: dom, aceptar_correo: true }); toast("Registros de correo aceptados", "ok"); cargar(); };
     if (!refrescar) $("#dlgDom").showModal();
   }
 

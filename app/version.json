@@ -1,6 +1,15 @@
 {
-  "version": "1.7.1",
+  "version": "1.8.0",
   "novedades": [
+    {
+      "version": "1.8.0",
+      "fecha": "2026-12-20",
+      "cambios": [
+        "Servidores → Correo: listas negras. Cada hora revisa si las IP del servidor aparecen en Spamhaus, Barracuda, SpamCop, Mailspike, PSBL, SpamRATS y UCEPROTECT, y si la IP que envía el correo tiene DNS inverso válido. Si una IP cae en una lista, te avisa.",
+        "Dominios → Correo: nueva columna y recuadro con MX, SPF, DMARC y DKIM. Avisa si cambian, si el SPF está mal (dos registros, +all, más de 10 consultas) y si NO autoriza la IP que de verdad envía el correo de ese dominio.",
+        "Subir la política de DMARC (none → quarantine → reject) no cuenta como cambio sospechoso."
+      ]
+    },
     {
       "version": "1.7.1",
       "fecha": "2026-12-20",

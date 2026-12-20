@@ -519,7 +519,7 @@ button.ver:hover { color: var(--acento); }
 .dom-barra input { flex: 1; min-width: 0; }
 #domFiltro { font-size: 13px; font-weight: 500; padding: 7px 8px; }
 .dom-lista { display: flex; flex-direction: column; gap: 8px; }
-.dom { display: grid; grid-template-columns: minmax(200px, 1.5fr) repeat(4, minmax(120px, 1fr)); gap: 6px 14px; align-items: center;
+.dom { display: grid; grid-template-columns: minmax(200px, 1.5fr) repeat(5, minmax(110px, 1fr)); gap: 6px 14px; align-items: center;
   background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--nc); border-radius: 12px; padding: 11px 16px; cursor: pointer; }
 .dom:hover { border-color: var(--line2); border-left-color: var(--nc); }
 .dom.corriendo { opacity: .75; }
@@ -538,6 +538,10 @@ button.ver:hover { color: var(--acento); }
 .dom-alertas.grande li { font-size: 13.5px; color: var(--txt); padding: 8px 12px 8px 22px; background: var(--bg2); border-radius: 9px; }
 .dom-alertas.grande li::before { left: 9px; top: 1em; }
 .dom-imp-fila { display: flex; gap: 10px; }
+.correo-txt { font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; color: var(--txt2); word-break: break-all; }
+.ln-tabla td.listada { color: var(--n3); font-weight: 650; }
+.ln-tabla td.limpia { color: var(--n0); }
+.ln-tabla td.sin { color: var(--txt3); }
 .dom-imp-fila select { flex: 1; }
 .dom-imp-auto { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.4; cursor: pointer; }
 .dom-imp-auto input { margin-top: 3px; }

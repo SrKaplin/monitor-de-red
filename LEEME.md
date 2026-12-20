@@ -111,6 +111,18 @@ Vigila **tus** dominios desde esta Mac con información pública (no pide cuenta
 El botón **Reporte para el proveedor** arma un texto con el resumen por tramo, los incidentes y la ruta
 salto por salto marcando dónde empieza la pérdida, listo para pegar en un ticket.
 
+## Correo: listas negras y registros (1.8.0)
+
+- **Servidores → Correo: listas negras.** Desde esta Mac, cada hora, consulta por DNS si las IP públicas del
+  servidor están en Spamhaus, Barracuda, SpamCop, Mailspike, PSBL, SpamRATS y UCEPROTECT (nivel 1), y revisa el
+  DNS inverso (PTR) de la IP que envía el correo (cPanel: `/var/cpanel/mainip`; si no, la IP de la ruta de
+  salida). Si una lista no contesta por el resolver normal (Spamhaus lo bloquea en resolvers públicos) se le
+  pregunta directo a sus servidores; si aun así no contesta, sale «?» y no alerta.
+- **Dominios → Correo.** MX, SPF, DMARC y DKIM (selector `default`). La primera revisión toma lo que hay como
+  lo esperado; después avisa si cambia (botón «Es correcto: aceptar…»). Subir la política de DMARC no cuenta
+  como cambio. Si el dominio vive en un servidor de la pestaña Servidores, evalúa el SPF contra la IP que de
+  verdad envía su correo.
+
 ## Vigilante de accesos SSH (servidor)
 `servidor/vigilar-ssh.py` corre **en el servidor, como root**, cada minuto (Python 3.6+, sin dependencias). Lee
 `/var/log/secure` (CentOS/RHEL/cPanel) y manda un correo **sólo cuando pasa algo fuera de lo normal**:

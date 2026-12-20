@@ -14,6 +14,8 @@ import threading
 import time
 import uuid
 
+import listas_negras
+
 DATA = None          # lo fija iniciar()
 RUTA_CFG = None
 db_exec = db_all = log = None
@@ -106,6 +108,10 @@ elif [ "$MDR_SUDO" = 1 ]; then sudo -n "$(command -v ssh-keygen)" -lf /root/.ssh
 else echo SIN_PERMISO; fi
 echo "@@@accesos"
 last -F -w -i -n 400 2>/dev/null | head -400
+echo "@@@ips"
+(hostname -I 2>/dev/null || /sbin/ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1) | tr ' ' '\n'
+echo "main|$(cat /var/cpanel/mainip 2>/dev/null)"
+echo "ruta|$( (ip route get 1.1.1.1 || /sbin/ip route get 1.1.1.1) 2>/dev/null | grep -oE 'src [0-9.]+' | cut -d' ' -f2)"
 echo "@@@vigilante"
 f="$HOME/.vigilar-ssh/accesos.json"
 if [ -r "$f" ]; then cat "$f"; echo; else echo SIN_VIGILANTE; fi
@@ -529,7 +535,29 @@ def leer(srv, texto):
         vig.append(item)
     snap["vigilar"] = vig
     leer_seguridad(sec, snap)
+    leer_ips(sec.get("ips", []), snap)
     return snap
+
+
+def leer_ips(lineas, snap):
+    """IP públicas del servidor y cuál envía el correo (cPanel: mainip; si no, la de la ruta de salida)."""
+    import ipaddress
+    ips, envio = [], None
+    for l in lineas:
+        l = l.strip()
+        if l.startswith(("main|", "ruta|")):
+            v = l.split("|", 1)[1].strip()
+            if v and not envio:
+                envio = v
+            continue
+        try:
+            if l and ipaddress.ip_address(l).version == 4 and ipaddress.ip_address(l).is_global and l not in ips:
+                ips.append(l)
+        except ValueError:
+            pass
+    if envio and envio not in ips:
+        envio = None
+    snap["ips"] = [{"ip": ip, "envio": ip == envio if envio else None} for ip in ips]
 
 
 # ── Seguridad y mantenimiento ────────────────────────────────────────────────
@@ -903,6 +931,17 @@ def evaluar(srv, snap, previo=None):
                 alerta(3, f"Entraron a {a['usuario']} {GRAVES_VIG[a['tipo']]} desde {a['ip']}")
             else:
                 alerta(2, f"{a['quien']} entró a {a['usuario']} desde una conexión nueva: {a['ip']}")
+    # ── Correo: listas negras y DNS inverso de las IP del servidor (los revisa listas_negras cada hora)
+    for x in listas_negras.para_servidor(snap, srv.get("host")):
+        que = " (la que envía el correo)" if x.get("envio") else ""
+        for l in x.get("listas") or []:
+            if l.get("estado") == "listada":
+                alerta(l["peso"], f"La IP {x['ip']}{que} está en la lista negra {l['nombre']}: "
+                                  "los correos pueden irse a spam o ser rechazados")
+        if x.get("envio") and x.get("ts") and not x.get("ptr_ok"):
+            alerta(2, f"La IP que envía el correo ({x['ip']}) no tiene DNS inverso válido"
+                      + (f" ({x['ptr']} no regresa a esa IP)" if x.get("ptr") else "")
+                      + ": Hotmail y Gmail lo castigan")
     fb = snap.get("fallidos")
     if isinstance(fb, dict) and fb["total"] >= 3000:
         alerta(2, f"{fb['total']} intentos fallidos de entrar en 24 h, desde {fb['ips']} IP")
@@ -1066,6 +1105,7 @@ def detalle(sid, seg=86400):
     snap = st.get("snap") or {}
     so = soporte_os(snap) if snap else None
     return {"snap": st.get("snap"), "eval": st.get("eval"), "historia": hist, "paso": paso,
+            "listas": listas_negras.para_servidor(snap, srv.get("host")),
             "soporte": so and {"fin": so[0], "vencido": so[1], "extendido": so[2]},
             "permisos": permisos_sugeridos((snap.get("usuario") or {}).get("nombre", ""), snap.get("rutas") or {})}
 
@@ -1145,6 +1185,9 @@ def api_post(ruta, b):
         ev = evaluar(next((x for x in SERVIDORES if x["id"] == sid), {"id": sid}), snap)
         with LOCK:
             (ESTADO.get(sid) or {})["eval"] = ev
+        return 200, {"ok": True}
+    if ruta == "/api/servidores/listas_revisar":
+        listas_negras.PEDIDO.set()
         return 200, {"ok": True}
     if ruta == "/api/servidores/actualizar":
         PEDIDOS.add(b.get("id"))

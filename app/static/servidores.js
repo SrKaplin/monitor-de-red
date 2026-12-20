@@ -154,6 +154,7 @@ const Srv = (() => {
           <div class="chips">${puertos || "—"}</div></div>
         <div class="det-box"><div class="det-tit">Procesos que más memoria usan</div>${procs(sn.procesos)}</div>
         <div class="det-box"><div class="det-tit">Procesos que más CPU usan</div>${procs(sn.procesos_cpu)}</div>
+        <div class="det-box ancho"><div class="det-tit">Correo: listas negras <button class="btn sutil chico" data-dacc="listas" style="float:right">Revisar ahora</button></div>${cajaListas(d.listas)}</div>
         <div class="det-box ancho"><div class="det-tit">Servicios y mantenimiento</div>${cajaMantenimiento(sn, d)}</div>
         <div class="det-box ancho"><div class="det-tit">Seguridad ${hayNuevo(sn) ? '<button class="btn chico" data-dacc="reconocer" style="float:right">Son míos: dejar de avisar</button>' : ""}</div>${cajaSeguridad(s, sn, d)}</div>
       </div>`;
@@ -187,6 +188,22 @@ const Srv = (() => {
       : `Respaldos de cPanel activos${rs.ultimo ? ` · último: <b>${esc(rs.ultimo)}</b>` : ""}`));
     const prof = sn.profunda_ts ? `<small class="dim">Actualizaciones, respaldos e intentos fallidos se revisan cada hora (última: ${hace(sn.profunda_ts)}).</small>` : "";
     return `<div class="det-sub">Servicios esenciales</div>${serv}${fall}<div class="det-sub">Mantenimiento</div><div class="seg-lista">${items.join("") || "—"}</div>${prof}`;
+  }
+
+  function cajaListas(ips) {
+    if (!ips || !ips.length) return '<div class="vacio">Aún no sé las IP de este servidor.</div>';
+    if (!ips.some(x => x.ts)) return '<div class="vacio">Se revisa unos segundos después de abrir la app y luego cada hora…</div>';
+    const nombres = ((ips.find(x => x.listas) || {}).listas || []).map(l => l.nombre);
+    const filas = ips.map(x => {
+      const ptr = x.ptr ? `${esc(x.ptr)} ${x.ptr_ok ? "✓" : "✕"}` : "sin PTR";
+      const celdas = (x.listas || []).map(l => l.estado === "listada"
+        ? `<td class="listada" title="${esc(l.motivo || "")}"><a href="${esc(l.url)}" target="_blank" rel="noopener">✕ listada</a></td>`
+        : (l.estado === "limpia" ? '<td class="limpia">✓</td>' : '<td class="sin" title="La lista no contestó">?</td>')).join("");
+      return `<tr><td><b class="mono">${esc(x.ip)}</b>${x.envio ? ' <small class="dim">envía el correo</small>' : ""}<br><small class="dim">DNS inverso: ${ptr}</small></td>${celdas}</tr>`;
+    }).join("");
+    const cuando = Math.max(...ips.map(x => x.ts || 0));
+    return `<table class="tabla ln-tabla"><thead><tr><th>IP</th>${nombres.map(n => `<th>${esc(n)}</th>`).join("")}</tr></thead><tbody>${filas}</tbody></table>
+      <small class="dim">Se revisa desde esta Mac cada hora (última: ${hace(cuando)}). Si una IP aparece listada, te llega una notificación; los correos desde esa IP pueden irse a spam o ser rechazados.</small>`;
   }
 
   function cajaVigilante(vg) {
@@ -393,6 +410,7 @@ const Srv = (() => {
       if (b.dataset.dacc === "editar") abrirEditor(s);
       if (b.dataset.dacc === "actualizar") actualizar(abierto);
       if (b.dataset.dacc === "reconocer") reconocer(abierto);
+      if (b.dataset.dacc === "listas") { api("/api/servidores/listas_revisar", {}).then(() => { toast("Revisando listas negras…", "ok"); setTimeout(cargarDetalle, 6000); }); }
     });
     $("#btnSrvNuevo").onclick = () => abrirEditor(null);
     $("#btnVigilarAdd").onclick = () => $("#srvVigilar").appendChild(filaVigilar({}));

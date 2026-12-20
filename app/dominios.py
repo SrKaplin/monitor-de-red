@@ -7,6 +7,9 @@ pestaña Servidores). Todo se revisa desde esta Mac con información pública: n
 - Certificado SSL: vencimiento, emisor y si es válido para ese nombre.
 - Sitio: responde o no (cada 10 min), a dónde redirige y cuánto tarda.
 - DNS: a qué IP apunta; avisa si cambia respecto a la que el usuario aceptó.
+- Correo: MX, SPF, DMARC y DKIM (selector «default» de cPanel). Avisa si cambian respecto a lo aceptado,
+  si el SPF está mal formado o pasa de 10 consultas, y si NO autoriza la IP que de verdad envía el correo
+  (la de un servidor de la pestaña Servidores, cuando el dominio vive ahí).
 
 Configuración (lo que el usuario capturó) en data/dominios.json; resultados en data/dominios_estado.json.
 """
@@ -18,6 +21,7 @@ import ssl
 import subprocess
 import threading
 import time
+import ipaddress
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
@@ -34,7 +38,7 @@ REG_SEM = threading.Semaphore(2)   # WHOIS/RDAP de a dos: los servidores WHOIS b
 PEDIDOS = set()            # dominios con revisión completa pedida ("*" = todos)
 AVISADOS = {}              # (dominio, clave) → último nivel notificado
 
-CADA = {"web": 600, "ssl": 6 * 3600, "dns": 6 * 3600, "registro": 24 * 3600}
+CADA = {"web": 600, "ssl": 6 * 3600, "dns": 6 * 3600, "correo": 6 * 3600, "registro": 24 * 3600}
 REINTENTO_REGISTRO = 3600
 REF = {
     "registro": {"titulo": "Vencimiento del dominio", "dias": [60, 30, 7]},
@@ -288,6 +292,206 @@ def consultar_dns(dom):
     return r
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Correo: MX, SPF, DMARC, DKIM
+# ─────────────────────────────────────────────────────────────────────────────
+def dig_lista(tipo, nombre):
+    rc, out, _ = run(["/usr/bin/dig", "+short", "+time=4", "+tries=2", tipo, nombre], 15)
+    res = [l.strip() for l in out.splitlines() if l.strip() and not l.startswith(";")]
+    if not res and tipo == "TXT":
+        # respuestas grandes se truncan y algunos módems no contestan DNS por TCP: segunda opinión pública
+        rc, out, _ = run(["/usr/bin/dig", "+short", "+time=4", "+tries=2", "@1.1.1.1", tipo, nombre], 15)
+        res = [l.strip() for l in out.splitlines() if l.strip() and not l.startswith(";")]
+    return res
+
+
+def txts(nombre):
+    """Registros TXT ya unidos (un TXT largo llega partido en varias cadenas entre comillas)."""
+    out = []
+    for l in dig_lista("TXT", nombre):
+        partes = re.findall(r'"((?:[^"\\]|\\.)*)"', l)
+        out.append("".join(partes) if partes else l)
+    return out
+
+
+def ips_de(nombre, cache):
+    k = ("A", nombre.lower().rstrip("."))
+    if k not in cache:
+        cache[k] = [x for x in dig_lista("A", k[1]) if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", x)]
+    return cache[k]
+
+
+def mx_de(nombre, cache):
+    k = ("MX", nombre.lower().rstrip("."))
+    if k not in cache:
+        mx = []
+        for l in dig_lista("MX", k[1]):
+            p = l.split()
+            if len(p) == 2 and p[0].isdigit():
+                mx.append((int(p[0]), p[1].rstrip(".").lower()))
+        cache[k] = sorted(mx)
+    return cache[k]
+
+
+def spf_de(nombre, cache):
+    k = ("SPF", nombre.lower().rstrip("."))
+    if k not in cache:
+        cache[k] = [t for t in txts(k[1]) if re.match(r"(?i)^v=spf1(\s|$)", t)]
+    return cache[k]
+
+
+RES_SPF = {"+": "pass", "-": "fail", "~": "softfail", "?": "neutral"}
+
+
+def spf_evaluar(ip, dom, cache, cuenta=None, prof=0):
+    """check_host() simplificado de RFC 7208 para una IPv4: pass/fail/softfail/neutral/none/permerror."""
+    cuenta = cuenta if cuenta is not None else {"n": 0}
+    if prof > 10:
+        return "permerror"
+    recs = spf_de(dom, cache)
+    if not recs:
+        return "none"
+    if len(recs) > 1:
+        return "permerror"
+    ipo = ipaddress.ip_address(ip)
+
+    def en(ips, cidr):
+        return any(ipo in ipaddress.ip_network(f"{x}/{cidr}", strict=False) for x in ips)
+
+    redirect = None
+    for t in recs[0].split()[1:]:
+        q = "+"
+        if t[0] in "+-~?":
+            q, t = t[0], t[1:]
+        tl = t.lower()
+        if tl.startswith("redirect="):
+            redirect = t[9:]
+            continue
+        if "=" in tl.split(":")[0]:
+            continue                                  # exp= u otros modificadores
+        if "%" in t:
+            continue                                  # macros: no las evaluamos
+        mec, _, arg = t.partition(":")
+        mec = mec.lower()
+        cidr = 32
+        m = re.match(r"^(a|mx)(/\d+)?$", mec)
+        if m:
+            mec, cidr = m.group(1), int((m.group(2) or "/32")[1:])
+        if "/" in arg and mec in ("a", "mx"):
+            arg, c = arg.rsplit("/", 1)
+            cidr = int(c) if c.isdigit() else 32
+        coincide = False
+        if mec == "all":
+            coincide = True
+        elif mec == "ip4":
+            try:
+                coincide = ipo in ipaddress.ip_network(arg, strict=False)
+            except ValueError:
+                return "permerror"
+        elif mec == "ip6":
+            pass
+        elif mec == "a":
+            cuenta["n"] += 1
+            coincide = en(ips_de(arg or dom, cache), cidr)
+        elif mec == "mx":
+            cuenta["n"] += 1
+            coincide = any(en(ips_de(h, cache), cidr) for _, h in mx_de(arg or dom, cache)[:10])
+        elif mec == "include":
+            cuenta["n"] += 1
+            r = spf_evaluar(ip, arg, cache, cuenta, prof + 1)
+            if r in ("permerror", "none"):
+                return "permerror"
+            coincide = r == "pass"
+        elif mec == "exists":
+            cuenta["n"] += 1
+            coincide = bool(ips_de(arg, cache))
+        elif mec == "ptr":
+            cuenta["n"] += 1
+        else:
+            return "permerror"
+        if cuenta["n"] > 10:
+            return "permerror"
+        if coincide:
+            return RES_SPF[q]
+    if redirect:
+        cuenta["n"] += 1
+        r = spf_evaluar(ip, redirect, cache, cuenta, prof + 1)
+        return "permerror" if r == "none" else r
+    return "neutral"
+
+
+def spf_consultas(dom, cache, prof=0):
+    """Cuántas consultas DNS gasta el SPF completo (el máximo permitido es 10)."""
+    recs = spf_de(dom, cache)
+    if not recs or prof > 10:
+        return 0
+    n = 0
+    for t in recs[0].split()[1:]:
+        t = t.lstrip("+-~?").lower()
+        if t.startswith("include:"):
+            n += 1 + spf_consultas(t[8:], cache, prof + 1)
+        elif t.startswith("redirect="):
+            n += 1 + spf_consultas(t[9:], cache, prof + 1)
+        elif re.match(r"^(a|mx|ptr|exists)([:/]|$)", t):
+            n += 1
+    return n
+
+
+def dmarc_tags(txt):
+    return {k.strip().lower(): v.strip() for k, _, v in (p.partition("=") for p in (txt or "").split(";")) if k.strip()}
+
+
+def dmarc_sin_politica(txt):
+    """El DMARC sin p=/sp=/pct=: subir la política (none → quarantine → reject) no cuenta como «cambio raro»."""
+    if not txt:
+        return None
+    t = dmarc_tags(txt)
+    return ";".join(f"{k}={v}" for k, v in sorted(t.items()) if k not in ("p", "sp", "pct"))
+
+
+def envio_para(ips_dominio):
+    """Si el dominio (su web o su MX) vive en un servidor de la pestaña Servidores, la IP que envía su correo."""
+    if not servidores:
+        return None
+    for s in list(servidores.SERVIDORES):
+        snap = (servidores.ESTADO.get(s["id"]) or {}).get("snap") or {}
+        ips = snap.get("ips") or []
+        if any(x["ip"] in ips_dominio for x in ips):
+            env = next((x["ip"] for x in ips if x.get("envio")), None)
+            if env:
+                return {"ip": env, "servidor": s["nombre"]}
+    return None
+
+
+def consultar_correo(dom):
+    cache = {}
+    mx = mx_de(dom, cache)
+    spf = spf_de(dom, cache)
+    dmarc = [t for t in txts("_dmarc." + dom) if re.match(r"(?i)^v=dmarc1", t.strip())]
+    dkim = [t for t in txts("default._domainkey." + dom) if "p=" in t]
+    r = {"mx": [f"{p} {h}" for p, h in mx], "spf": spf, "dmarc": dmarc, "dkim": bool(dkim)}
+    if dmarc:
+        r["politica"] = (dmarc_tags(dmarc[0]).get("p") or "").lower() or None
+    ips_dom = set(ips_de(dom, cache))
+    for _, h in mx[:5]:
+        ips_dom.update(ips_de(h, cache))
+    env = envio_para(ips_dom)
+    r["mx_propio"] = bool(env)
+    if not env and servidores and any(not ((servidores.ESTADO.get(x["id"]) or {}).get("snap") or {}).get("ips")
+                                      for x in list(servidores.SERVIDORES)):
+        r["esperando_servidor"] = True               # Servidores aún no sabe sus IP: repetir pronto
+    if len(spf) == 1:
+        r["spf_consultas"] = spf_consultas(dom, cache)
+        if env:
+            r["envio"] = dict(env, resultado=spf_evaluar(env["ip"], dom, cache))
+    return r
+
+
+def base_correo(r):
+    return {"mx": sorted(x.split(" ", 1)[1] for x in r.get("mx") or []),
+            "spf": (r.get("spf") or [None])[0], "dmarc": dmarc_sin_politica((r.get("dmarc") or [None])[0])}
+
+
 def nombre_servidor(ips):
     """Si la IP es de un servidor dado de alta en la pestaña Servidores, su nombre."""
     if not servidores or not ips:
@@ -351,6 +555,11 @@ def evaluar(c, e):
     if dn.get("ts") and dn.get("ips") and c.get("dns_base") and set(dn["ips"]) != set(c["dns_base"]):
         alerta(2, "dns", f"Cambió a dónde apunta: antes {', '.join(c['dns_base'])}, ahora {', '.join(dn['ips'])}")
 
+    co = e.get("correo") or {}
+    if co.get("ts"):
+        for a in alertas_correo(c, co):
+            alerta(*a)
+
     alertas.sort(key=lambda a: -a["nivel"])
     nivel = max([a["nivel"] for a in alertas] + [0 if (w.get("ts") or s.get("ts")) else -1])
     if nivel == 0 and ((s.get("valido") and (dias_hasta(s.get("vence")) or 99) < 30) or (d is not None and d <= 90)):
@@ -358,13 +567,57 @@ def evaluar(c, e):
     return nivel, alertas
 
 
+def alertas_correo(c, co):
+    out = []
+    base, ahora = c.get("correo_base"), base_correo(co)
+    if base:
+        if base["mx"] != ahora["mx"]:
+            out.append((2, "correo", f"Cambió a dónde llega el correo (MX): antes {', '.join(base['mx']) or 'nada'}, "
+                                     f"ahora {', '.join(ahora['mx']) or 'nada'}"))
+        if base["spf"] != ahora["spf"]:
+            out.append((2, "correo", "Cambió el SPF (quién puede enviar correo como este dominio): "
+                                     f"ahora «{ahora['spf'] or 'sin SPF'}»"))
+        if base["dmarc"] != ahora["dmarc"]:
+            out.append((2, "correo", "Cambió el DMARC: ahora «" + ((co.get('dmarc') or ['sin DMARC'])[0]) + "»"))
+    spf = co.get("spf") or []
+    if len(spf) > 1:
+        out.append((2, "correo", f"Tiene {len(spf)} registros SPF: cuenta como error y el correo puede irse a spam. Debe haber uno"))
+    elif spf:
+        if re.search(r"(^|\s)\+?all(\s|$)", spf[0], re.I):
+            out.append((2, "correo", "El SPF termina en «+all»: permite que CUALQUIERA envíe correo como este dominio"))
+        if (co.get("spf_consultas") or 0) > 10:
+            out.append((2, "correo", f"El SPF hace {co['spf_consultas']} consultas DNS (máximo 10): cuenta como error"))
+        env = co.get("envio")
+        if env and env.get("resultado") != "pass":
+            p = co.get("politica")
+            grave = p in ("quarantine", "reject") and not co.get("dkim")
+            out.append((3 if grave else 2, "correo",
+                        f"El SPF no autoriza la IP que envía el correo ({env['ip']}, {env['servidor']}): da «{env['resultado']}»"
+                        + (". Con DMARC «" + p + "» y sin DKIM, esos correos se van a spam" if grave else "")))
+    elif co.get("mx_propio"):
+        out.append((2, "correo", "No tiene SPF: los correos de este dominio llegan con más probabilidad a spam"))
+    dmarc = co.get("dmarc") or []
+    if len(dmarc) > 1:
+        out.append((2, "correo", f"Tiene {len(dmarc)} registros DMARC: los servidores de correo lo ignoran. Debe haber uno"))
+    elif dmarc and not co.get("politica"):
+        out.append((2, "correo", "El DMARC no tiene política (p=): no sirve"))
+    elif not dmarc and co.get("mx_propio"):
+        out.append((1, "correo", "Sin DMARC"))
+    if co.get("mx_propio") and not co.get("dkim"):
+        out.append((1, "correo", "No encontré DKIM con el selector «default» de cPanel"))
+    return out
+
+
 def notificar(dom, alertas, silencioso=False):
     if not avisar or silencioso:
         for a in alertas:                            # la primera revisión se ve en pantalla: sólo registrar
             AVISADOS[(dom, a["clave"])] = a["nivel"]
         return
-    actuales = {a["clave"]: a for a in alertas}
-    for clave in ("registro", "ssl", "web", "dns"):
+    actuales = {}
+    for a in alertas:                                # la más grave de cada clave
+        if a["nivel"] > actuales.get(a["clave"], {"nivel": -1})["nivel"]:
+            actuales[a["clave"]] = a
+    for clave in ("registro", "ssl", "web", "dns", "correo"):
         a = actuales.get(clave)
         previo = AVISADOS.get((dom, clave), 0)
         if a and a["nivel"] >= 2 and a["nivel"] > previo:
@@ -390,6 +643,8 @@ def toca(e, tipo, forzar):
     cada = CADA[tipo]
     if tipo == "web" and r.get("codigo") in (0, None):
         cada = 120                                   # si está caído, confirmar pronto
+    if tipo == "correo" and r.get("esperando_servidor"):
+        cada = 120
     if tipo == "ssl" and r.get("transitorio"):
         cada = 600
     return time.time() - r["ts"] >= cada
@@ -407,6 +662,16 @@ def revisar_dominio(c, forzar=False):
             if r.get("ips") and not c.get("dns_base"):
                 with LOCK:
                     c["dns_base"] = r["ips"]            # la primera vez, lo que hay se toma como lo esperado
+                    guardar_cfg()
+        if toca(e, "correo", forzar):
+            r = consultar_correo(dom)
+            r["ts"] = time.time()
+            e["correo"] = r
+            nueva = base_correo(r)
+            with LOCK:
+                b = c.get("correo_base")
+                if not b:
+                    c["correo_base"] = nueva          # la primera vez, lo que hay se toma como lo esperado
                     guardar_cfg()
         if toca(e, "web", forzar):
             r = consultar_web(dom)
@@ -618,7 +883,8 @@ def fila(c):
             "web": e.get("web"), "ssl": dict(e.get("ssl") or {}, dias=dias_hasta((e.get("ssl") or {}).get("vence"))),
             "registro": dict(rg, dias=dias_hasta(rg.get("vence")), dominio=registrable(c["dominio"]),
                              registrador=limpiar_registrador(rg.get("registrador"))),
-            "dns": dict(dn, servidor=nombre_servidor(dn.get("ips"))) if dn else None}
+            "dns": dict(dn, servidor=nombre_servidor(dn.get("ips"))) if dn else None,
+            "correo": e.get("correo")}
 
 
 def resumen():
@@ -672,6 +938,12 @@ def api_post(ruta, b):
                 return 400, {"error": "No encontré ese dominio."}
             if "nota" in b:
                 c["nota"] = str(b.get("nota") or "").strip()[:120]
+            if b.get("aceptar_correo"):
+                co = (EST.get(dom) or {}).get("correo")
+                if co:
+                    c["correo_base"] = base_correo(co)
+                    e = EST.get(dom)
+                    e["nivel"], e["alertas"] = evaluar(c, e)
             if b.get("aceptar_dns"):
                 c["dns_base"] = ((EST.get(dom) or {}).get("dns") or {}).get("ips") or c.get("dns_base")
                 e = EST.get(dom)

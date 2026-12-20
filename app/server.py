@@ -1741,6 +1741,7 @@ def main():
     servidores.iniciar(DATA, db_exec, db_all, log)
     routers.iniciar(DATA, RED, log)
     dominios.iniciar(DATA, log, avisar, servidores)
+    servidores.listas_negras.iniciar(DATA, log, avisar, servidores)
     dispositivos.iniciar(DATA, RED, ENV, db_exec, db_all, log, avisar)
     actualizar.iniciar(DATA, log, avisar, limpiar_hijos)
     Vigia().start()
