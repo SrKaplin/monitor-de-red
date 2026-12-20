@@ -162,7 +162,10 @@ const Srv = (() => {
 
   const sinPermiso = (que) => `<div class="vacio">${que}: hace falta entrar como root o agregar los permisos de lectura (abajo).</div>`;
   const horas = s => s < 3600 ? "hace " + Math.max(1, Math.round(s / 60)) + " min" : (s < 172800 ? "hace " + Math.round(s / 3600) + " h" : "hace " + Math.round(s / 86400) + " días");
-  const hayNuevo = sn => (sn.llaves || []).some(k => k.nueva) || (sn.accesos || []).some(a => a.nueva);
+  const hayNuevo = sn => (sn.llaves || []).some(k => k.nueva) || (sn.accesos || []).some(a => a.nueva) ||
+    ((sn.vigilante || {}).accesos || []).some(a => a.nueva);
+  const COMO = { "llave": "llave", "contraseña": "contraseña", "certificado": "certificado" };
+  const TIPO_VIG = { contrasena: "CON CONTRASEÑA", llave_desconocida: "LLAVE NO AUTORIZADA", cert_fuera: "FUERA DE LUGAR", conexion_nueva: "CONEXIÓN NUEVA" };
 
   function cajaMantenimiento(sn, d) {
     const serv = sn.servicios === null || sn.servicios === undefined ? '<div class="vacio">No pude leer los servicios (¿el servidor usa systemd?).</div>' :
@@ -186,29 +189,58 @@ const Srv = (() => {
     return `<div class="det-sub">Servicios esenciales</div>${serv}${fall}<div class="det-sub">Mantenimiento</div><div class="seg-lista">${items.join("") || "—"}</div>${prof}`;
   }
 
+  function cajaVigilante(vg) {
+    const pw = vg.contrasena_permitida
+      ? `<div><span class="bol" style="--nc:${ncol(1)}"></span> El servidor <b>acepta contraseña</b> por SSH${vg.root_por_contrasena ? " (también para root)" : " (root sólo con llave)"}. Los intentos de adivinarla quedan abajo.</div>`
+      : `<div><span class="bol" style="--nc:${ncol(0)}"></span> SSH sólo con llave: no acepta contraseñas.</div>`;
+    const viejo = vg.edad_s !== null && vg.edad_s > 900 ? `<div><span class="bol" style="--nc:${ncol(2)}"></span> <b>El vigilante no se actualiza</b> desde ${horas(vg.edad_s)}.</div>` : "";
+    const filas = vg.accesos.map(a => `<tr${a.tipo !== "normal" && a.tipo_hace_s !== null && a.tipo_hace_s <= 86400 ? ' class="marcada"' : ""}>
+        <td><b>${esc(a.quien || "?")}</b>${a.nueva ? `<span class="nueva">${TIPO_VIG[a.tipo] || "NUEVO"}</span>` : ""}</td>
+        <td>${esc(a.usuario)}</td><td class="${a.metodo === "contraseña" ? "malo" : "dim"}">${esc(COMO[a.metodo] || a.metodo)}</td>
+        <td>${esc(a.ip)}</td><td>${a.sesiones}</td><td class="dim">${horas(a.ultimo_hace_s)}</td></tr>`).join("");
+    const tabla = filas ? `<table class="tabla"><thead><tr><th>Quién</th><th>Cuenta</th><th>Cómo</th><th>Desde</th><th>Accesos</th><th>Último</th></tr></thead><tbody>${filas}</tbody></table>`
+      : '<div class="vacio">Sin accesos en los últimos 30 días.</div>';
+    return `<div class="det-sub">Accesos SSH (30 días) <small class="dim">· vigilante del servidor</small></div>
+      <div class="seg-lista">${viejo}${pw}</div>${tabla}
+      <small class="dim">Incluye todas las entradas (con o sin terminal). El servidor manda un correo al momento si alguien entra con contraseña, con una llave no autorizada, desde una conexión nueva, o si cambian las llaves.</small>`;
+  }
+
+  function cajaFallidosVig(dias) {
+    if (!dias || !dias.length) return '<div class="vacio">Sin intentos fallidos registrados.</div>';
+    const hoy = dias[0], sem = dias.slice(0, 7).reduce((t, x) => t + x.total, 0);
+    const root = (hoy.usuarios || []).find(([u]) => u === "root");
+    return `<div class="seg-cifras"><div><b>${hoy.total}</b>intentos fallidos hoy</div><div><b>${hoy.ips ?? "?"}</b>IP distintas</div>
+        <div><b>${root ? root[1] : 0}</b>como root</div><div><b>${sem}</b>en 7 días</div></div>
+      ${(hoy.top_ips || []).length ? `<div class="kv-mini"><span>Más intentos hoy: ${hoy.top_ips.slice(0, 5).map(([ip, n]) => `${esc(ip)} (${n})`).join(" · ")}</span></div>` : ""}
+      ${(hoy.usuarios || []).length ? `<div class="kv-mini"><span>Usuarios probados: ${hoy.usuarios.slice(0, 6).map(([us, n]) => `${esc(us)} (${n})`).join(" · ")}</span></div>` : ""}`;
+  }
+
   function cajaSeguridad(s, sn, d) {
     const u = sn.usuario || {};
     const llaves = (sn.llaves || []).length ? `<table class="tabla"><thead><tr><th>Usuario</th><th>Llave</th><th>Tipo</th><th>Huella</th></tr></thead><tbody>
       ${sn.llaves.map(k => `<tr><td>${esc(k.usuario)}</td><td><b>${esc(k.comentario || "(sin nombre)")}</b>${k.nueva ? '<span class="nueva">NUEVA</span>' : ""}</td>
         <td class="dim">${esc(k.tipo)} ${k.bits}</td><td class="dim" title="${esc(k.huella)}">${esc(k.huella.slice(0, 19))}…</td></tr>`).join("")}</tbody></table>` : '<div class="vacio">No hay llaves autorizadas que este usuario pueda leer.</div>';
-    const llRoot = sn.llaves_root === "sin_permiso" ? sinPermiso("Llaves de root") : "";
+    const llRoot = sn.llaves_root === "sin_permiso" ? sinPermiso("Llaves de root")
+      : (sn.llaves_root === "vigilante" ? '<small class="dim">Las llaves de root las lee el vigilante del servidor.</small>' : "");
+    const vg = sn.vigilante;
     const acc = (sn.accesos || []).length ? `<table class="tabla"><thead><tr><th>Usuario</th><th>IP</th><th>Sesiones</th><th>Última</th></tr></thead><tbody>
       ${sn.accesos.map(a => `<tr><td>${esc(a.usuario)}</td><td><b>${esc(a.ip)}</b>${a.nueva ? '<span class="nueva">IP NUEVA</span>' : ""}</td><td>${a.sesiones}</td><td class="dim">${horas(a.ultimo_hace_s)}</td></tr>`).join("")}</tbody></table>
       <small class="dim">Sólo sesiones con terminal (las de programas como este monitor no quedan registradas).</small>` : '<div class="vacio">Sin accesos con terminal en los últimos 30 días.</div>';
     const fb = sn.fallidos;
-    const fall = fb === "sin_permiso" ? sinPermiso("Intentos fallidos") : (fb ? `<div class="seg-cifras">
+    const fall = fb === "sin_permiso" && vg ? cajaFallidosVig(vg.fallidos) : fb === "sin_permiso" ? sinPermiso("Intentos fallidos") : (fb ? `<div class="seg-cifras">
         <div><b>${fb.total}</b>intentos fallidos (24 h)</div><div><b>${fb.ips}</b>IP distintas</div><div><b>${fb.root}</b>como root</div></div>
         ${fb.top_ips.length ? `<div class="kv-mini"><span>Más intentos: ${fb.top_ips.slice(0, 5).map(([ip, n]) => `${esc(ip)} (${n})`).join(" · ")}</span></div>
         <div class="kv-mini"><span>Usuarios probados: ${fb.top_usuarios.slice(0, 6).map(([us, n]) => `${esc(us)} (${n})`).join(" · ")}</span></div>` : ""}` : '<div class="vacio">Se revisa cada hora.</div>');
     const docker = (u.grupos || []).includes("docker") && !u.root ? `<div class="kv-mini"><span>ℹ︎ El usuario <b>${esc(u.nombre)}</b> está en el grupo docker: eso equivale a tener acceso de root. Cuida mucho su llave.</span></div>` : "";
-    const faltan = !u.root && (sn.llaves_root === "sin_permiso" || fb === "sin_permiso" || sn.respaldos === "sin_permiso");
+    const faltan = !u.root && (sn.llaves_root === "sin_permiso" || (fb === "sin_permiso" && !vg) || sn.respaldos === "sin_permiso");
     const permisos = faltan && d.permisos ? `<div class="det-sub">Permisos de lectura (opcional)</div>
       <div class="aviso-caja">Para ver lo marcado arriba sin entrar como root, quien administra el servidor puede agregar esta regla.
         Sólo permite <b>leer</b> esos datos con esos comandos exactos. Después marca «Ya agregué los permisos» en <b>Editar</b>.
         ${s.sudo ? "<br><b>Ya está marcado, pero el servidor aún no da el permiso:</b> revisa que la regla esté igual." : ""}</div>
       <pre class="pre sudo">${esc(d.permisos)}</pre>` : "";
     return `<div class="det-sub">Llaves SSH autorizadas</div>${llaves}${llRoot}
-      <div class="det-sub">Accesos exitosos (30 días)</div>${acc}
+      ${vg ? cajaVigilante(vg) : `<div class="det-sub">Accesos exitosos (30 días)</div>${acc}
+        <small class="dim">Para ver quién entra, si fue con llave o contraseña, y recibir un correo cuando pase algo raro, instala el vigilante del servidor (ver LEEME → «Vigilante de accesos SSH»).</small>`}
       <div class="det-sub">Intentos fallidos</div>${fall}${docker}${permisos}`;
   }
 

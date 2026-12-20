@@ -60,6 +60,11 @@ Cada usuario carga los suyos con **+ Agregar servidor**: host, usuario, puerto y
   detalle muestra una regla `sudo` de **sólo lectura** con los comandos exactos. Agrégala en el servidor y marca
   «Ya agregué los permisos» en Editar. Sin esa casilla la app nunca usa `sudo` (cada intento sin permiso deja una
   alerta en el servidor y un correo a root).
+- **Accesos SSH con el vigilante (opcional, recomendado)**: si instalas `servidor/vigilar-ssh.py` en el servidor
+  (ver abajo), la sección Seguridad muestra **quién** entró (nombre de su llave), a qué cuenta, **cómo** (llave,
+  contraseña o certificado), desde qué IP y cuántas veces en 30 días; también si el servidor acepta contraseñas,
+  las llaves de root y los intentos fallidos **sin necesitar sudo**. Avisa en la app y, desde el servidor, **por
+  correo al momento**.
 - **Archivos vigilados**: rutas que deben actualizarse (ej. carpeta de respaldos); si el archivo más nuevo
   es más viejo que las horas indicadas, alerta.
 - Historial (6 h / 24 h / 7 días) y notificación de macOS cuando un servidor pasa a «Mal» o deja de responder.
@@ -106,12 +111,37 @@ Vigila **tus** dominios desde esta Mac con información pública (no pide cuenta
 El botón **Reporte para el proveedor** arma un texto con el resumen por tramo, los incidentes y la ruta
 salto por salto marcando dónde empieza la pérdida, listo para pegar en un ticket.
 
+## Vigilante de accesos SSH (servidor)
+`servidor/vigilar-ssh.py` corre **en el servidor, como root**, cada minuto (Python 3.6+, sin dependencias). Lee
+`/var/log/secure` (CentOS/RHEL/cPanel) y manda un correo **sólo cuando pasa algo fuera de lo normal**:
+- alguien entra con **contraseña**;
+- una llave conocida entra desde una **conexión (IP) que nunca se había visto** (p. ej. tú de viaje: lo reconoces y
+  listo, esa conexión queda como conocida);
+- entra una llave que **no está autorizada** o el certificado del proveedor desde fuera de sus redes;
+- **cambian las llaves autorizadas** (lo primero que haría un intruso) o la configuración de acceso de `sshd`.
+
+La primera corrida aprende lo que ya hay en los registros y no avisa. Además deja un resumen en
+`~<json_usuario>/.vigilar-ssh/accesos.json` (permisos 600) que el Monitor de Red lee por la misma conexión SSH.
+
+Instalación (como root):
+```
+install -m 700 vigilar-ssh.py /root/bin/vigilar-ssh.py
+install -m 600 vigilar-ssh.ejemplo.json /etc/vigilar-ssh.json      # y edítalo: correo, usuario, nombres de llaves
+/root/bin/vigilar-ssh.py                                           # primera corrida: aprende, no avisa
+echo '* * * * * root /usr/bin/flock -n /var/lib/vigilar-ssh/.lock /usr/bin/python3 /root/bin/vigilar-ssh.py >>/var/log/vigilar-ssh.log 2>&1' > /etc/cron.d/vigilar-ssh
+```
+- `nombres`: huella → nombre para mostrar (las huellas salen con `ssh-keygen -lf ~/.ssh/authorized_keys`).
+- `redes_proveedor`: rangos (CIDR) desde los que tu hosting entra con certificado a dar mantenimiento; fuera de
+  ellos, avisa.
+- Probar sin enviar correo: `/root/bin/vigilar-ssh.py --simular`. Estado en `/var/lib/vigilar-ssh/`.
+
 ## Estructura
 ```
 Monitor de Red/
 ├─ Monitor de Red.app        ← app nativa (se genera con construir-app.command)
 ├─ construir-app.command     ← compila la app (Swift + WebKit)
 ├─ macos/                    ← main.swift, Info.plist, icono.swift (dibuja el ícono)
+├─ servidor/                 ← vigilar-ssh.py: vigilante de accesos SSH que se instala en el servidor (opcional)
 └─ app/
    ├─ server.py              ← motor de mediciones de red + servidor local (Python, sin dependencias)
    ├─ servidores.py          ← pestaña Servidores (SSH de sólo lectura)

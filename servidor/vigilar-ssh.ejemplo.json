@@ -1,0 +1,10 @@
+{
+ "correo": "tu-correo@ejemplo.com",
+ "remitente": "",
+ "json_usuario": "usuario-del-monitor",
+ "nombres": {
+  "SHA256:huella-de-tu-llave": "Tu nombre (Mac)",
+  "SHA256:huella-de-otra-llave": "Otra persona (laptop)"
+ },
+ "redes_proveedor": []
+}

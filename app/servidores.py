@@ -106,6 +106,9 @@ elif [ "$MDR_SUDO" = 1 ]; then sudo -n "$(command -v ssh-keygen)" -lf /root/.ssh
 else echo SIN_PERMISO; fi
 echo "@@@accesos"
 last -F -w -i -n 400 2>/dev/null | head -400
+echo "@@@vigilante"
+f="$HOME/.vigilar-ssh/accesos.json"
+if [ -r "$f" ]; then cat "$f"; echo; else echo SIN_VIGILANTE; fi
 __PROFUNDA__
 echo "@@@fin"
 '''
@@ -568,6 +571,75 @@ def _json_de(lineas):
         return None
 
 
+GRAVES_VIG = {"contrasena": "con contraseña", "llave_desconocida": "con una llave que no está autorizada",
+              "cert_fuera": "con el certificado del proveedor desde fuera de sus redes"}
+
+
+def clave_vig(a):
+    return f"{a['usuario']}|{a.get('huella') or a['metodo']}|{a['ip']}"
+
+
+def leer_vigilante(sec, snap, ahora_srv):
+    """Resumen que deja el vigilante del servidor (servidor/vigilar-ssh.py) en ~/.vigilar-ssh/accesos.json:
+    quién entra, cómo (llave, contraseña, certificado), desde dónde, e intentos fallidos. Sin él, None."""
+    vg = sec.get("vigilante")
+    j = _json_de(vg) if vg and vg[0].strip() != "SIN_VIGILANTE" else None
+    if not isinstance(j, dict) or j.get("formato") != 1:
+        snap["vigilante"] = None
+        return
+    def hace(fecha):
+        try:
+            return max(0, ahora_srv - time.mktime(time.strptime(fecha, "%Y-%m-%d %H:%M:%S")))
+        except (TypeError, ValueError):
+            return None
+    agr = {}
+    for g in j.get("grupos") or []:          # formato del vigilante con grupos (30 días)
+        h = hace(g.get("ultimo"))
+        if h is None:
+            continue
+        x = {"clave": clave_vig(g), "usuario": g.get("usuario"), "quien": g.get("quien"), "metodo": g.get("metodo"),
+             "ip": g.get("ip"), "huella": g.get("huella"), "sesiones": g.get("sesiones", 0), "ultimo_hace_s": h,
+             "tipo": "normal", "tipo_hace_s": None}
+        for ev in g.get("eventos") or []:
+            he = hace(ev.get("fecha"))
+            if he is not None and ev.get("tipo") not in ("normal", "proveedor") and (x["tipo_hace_s"] is None or he < x["tipo_hace_s"]):
+                x["tipo"], x["tipo_hace_s"] = ev["tipo"], he
+        agr[x["clave"]] = x
+    for a in [] if agr else (j.get("accesos") or []):
+        h = hace(a.get("fecha"))
+        if h is None or h > 30 * 86400:
+            continue
+        k = clave_vig(a)
+        x = agr.setdefault(k, {"clave": k, "usuario": a.get("usuario"), "quien": a.get("quien"), "metodo": a.get("metodo"),
+                               "ip": a.get("ip"), "huella": a.get("huella"), "sesiones": 0, "ultimo_hace_s": h,
+                               "tipo": "normal", "tipo_hace_s": None})
+        x["sesiones"] += 1
+        x["ultimo_hace_s"] = min(x["ultimo_hace_s"], h)
+        if a.get("nuevo") and a.get("tipo") not in ("normal", "proveedor"):
+            if x["tipo_hace_s"] is None or h < x["tipo_hace_s"]:
+                x["tipo"], x["tipo_hace_s"] = a.get("tipo"), h
+    snap["vigilante"] = {
+        "edad_s": hace(j.get("generado")),
+        "contrasena_permitida": j.get("contrasena_permitida"),
+        "root_por_contrasena": j.get("root_por_contrasena"),
+        "accesos": sorted(agr.values(), key=lambda x: x["ultimo_hace_s"]),
+        "fallidos": (j.get("fallidos") or [])[:14],
+    }
+    # Nombres que el administrador dio a cada llave en el vigilante (p. ej. «Marco (Mac)»)
+    nombres = {k.get("huella"): k.get("nombre") for f in j.get("llaves") or [] for k in f.get("llaves") or []}
+    for k in snap.get("llaves") or []:
+        if nombres.get(k.get("huella")):
+            k["comentario"] = nombres[k["huella"]]
+    # Llaves de root sin sudo: el vigilante (que corre como root) ya las leyó
+    if snap.get("llaves_root") == "sin_permiso":
+        for f in j.get("llaves") or []:
+            if f.get("usuario") == "root":
+                snap.setdefault("llaves", [])
+                snap["llaves"] += [{"usuario": "root", "bits": "", "huella": k.get("huella", ""),
+                                    "comentario": k.get("nombre", ""), "tipo": ""} for k in f.get("llaves") or []]
+                snap["llaves_root"] = "vigilante"
+
+
 def leer_seguridad(sec, snap):
     q = sec.get("quien", [])
     ahora_srv = time.time()
@@ -614,6 +686,8 @@ def leer_seguridad(sec, snap):
         else:
             snap["llaves_root"] = "ok"
         snap["llaves"] = llaves
+
+    leer_vigilante(sec, snap, ahora_srv)
 
     accesos = {}
     for a in leer_last(sec.get("accesos", []), ahora_srv):
@@ -808,10 +882,24 @@ def evaluar(srv, snap, previo=None):
         if k["nueva"]:
             alerta(3, f"Llave SSH nueva en {k['usuario']}: «{k['comentario'] or 'sin nombre'}» ({k['tipo']}). "
                       "Si no la reconoces, alguien más puede entrar")
+    vig = snap.get("vigilante")
     for a in snap.get("accesos") or []:
         a["nueva"] = bool(conocido) and a["ip"] not in conocido.get("ips", {})
-        if a["nueva"] and a["ultimo_hace_s"] <= 86400:
+        # Con vigilante, sus avisos (más precisos: quién y cómo) sustituyen a los de `last`
+        if a["nueva"] and a["ultimo_hace_s"] <= 86400 and not vig:
             alerta(2 if a["usuario"] != "root" else 3, f"Acceso de {a['usuario']} desde una IP nueva: {a['ip']}")
+    if vig:
+        if vig.get("edad_s") is not None and vig["edad_s"] > 900:
+            alerta(2, f"El vigilante de accesos SSH del servidor no se actualiza desde hace {vig['edad_s'] / 60:.0f} min")
+        for a in vig["accesos"]:
+            a["nueva"] = (a["tipo"] != "normal" and a["tipo_hace_s"] is not None and a["tipo_hace_s"] <= 86400
+                          and a["clave"] not in conocido.get("vig", {}))
+            if not a["nueva"]:
+                continue
+            if a["tipo"] in GRAVES_VIG:
+                alerta(3, f"Entraron a {a['usuario']} {GRAVES_VIG[a['tipo']]} desde {a['ip']}")
+            else:
+                alerta(2, f"{a['quien']} entró a {a['usuario']} desde una conexión nueva: {a['ip']}")
     fb = snap.get("fallidos")
     if isinstance(fb, dict) and fb["total"] >= 3000:
         alerta(2, f"{fb['total']} intentos fallidos de entrar en 24 h, desde {fb['ips']} IP")
@@ -850,7 +938,22 @@ def recordar_conocido(sid, snap, solo_si_vacio=False):
             c["llaves"].setdefault(k["huella"], time.time())
         for a in snap.get("accesos") or []:
             c["ips"].setdefault(a["ip"], time.time())
+        for a in (snap.get("vigilante") or {}).get("accesos") or []:
+            c.setdefault("vig", {}).setdefault(a["clave"], time.time())
         guardar_conocido()
+
+
+def sembrar_vigilante(sid, snap):
+    """La primera vez que aparece el vigilante en un servidor ya conocido, acepta lo que ya existía
+    (llaves de root y accesos) para no alertar por todo el historial."""
+    if not snap.get("vigilante"):
+        return
+    with LOCK:
+        c = CONOCIDO.get(sid)
+        if not c or c.get("vig_sembrado"):
+            return
+        c["vig_sembrado"] = time.time()
+    recordar_conocido(sid, snap)
 
 
 def revisar(srv, forzar=False):
@@ -878,6 +981,7 @@ def revisar(srv, forzar=False):
         else:
             snap.update(st.get("profunda") or {})
         recordar_conocido(srv["id"], snap, solo_si_vacio=True)
+        sembrar_vigilante(srv["id"], snap)
         previo = st.get("snap")
         ev = evaluar(srv, snap, previo)
         antes = (st.get("eval") or {}).get("nivel")

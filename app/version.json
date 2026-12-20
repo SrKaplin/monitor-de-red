@@ -1,6 +1,15 @@
 {
-  "version": "1.6.0",
+  "version": "1.7.0",
   "novedades": [
+    {
+      "version": "1.7.0",
+      "fecha": "2026-12-20",
+      "cambios": [
+        "Servidores → Seguridad: con el vigilante del servidor (opcional, en la carpeta servidor/) ves quién entró, a qué cuenta, si fue con llave o con contraseña, desde dónde y cuántas veces en 30 días.",
+        "El vigilante manda un correo al momento si alguien entra con contraseña, con una llave no autorizada, desde una conexión nueva, o si cambian las llaves.",
+        "Sin sudo: las llaves de root y los intentos fallidos (con sus IP) se leen del vigilante; las llaves salen con el nombre que les diste."
+      ]
+    },
     {
       "version": "1.6.0",
       "fecha": "2026-12-19",
