@@ -1,6 +1,13 @@
 {
-  "version": "1.7.0",
+  "version": "1.7.1",
   "novedades": [
+    {
+      "version": "1.7.1",
+      "fecha": "2026-12-20",
+      "cambios": [
+        "Servidores: al revisar actualizaciones sin entrar como root, ya no se copian cientos de MB de caché de yum a /tmp del servidor; se lee la caché del sistema."
+      ]
+    },
     {
       "version": "1.7.0",
       "fecha": "2026-12-20",

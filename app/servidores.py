@@ -122,8 +122,11 @@ elif [ "$MDR_SUDO" = 1 ] && sudo -n -l "$L" -F -w -i >/dev/null 2>&1; then sudo 
 else echo SIN_PERMISO; fi
 echo "@@@actualizaciones"
 if command -v yum >/dev/null 2>&1; then
-  t=$(timeout 90 yum -C -q check-update 2>/dev/null | awk 'NF==3 && $2 ~ /[0-9]/' | wc -l)
-  s=$(timeout 90 yum -C -q updateinfo list security 2>/dev/null | wc -l)
+  # Sin root, yum copia toda su caché a /tmp/yum-<usuario>-* (cientos de MB): leer la del sistema
+  Y=""; c=$(ls -d /var/cache/yum/*/* 2>/dev/null | head -1)
+  [ "$(id -u)" != 0 ] && [ -n "$c" ] && Y="--setopt=cachedir=$c"
+  t=$(timeout 90 yum -C -q $Y check-update 2>/dev/null | awk 'NF==3 && $2 ~ /[0-9]/' | wc -l)
+  s=$(timeout 90 yum -C -q $Y updateinfo list security 2>/dev/null | wc -l)
   echo "yum|$t|$s"
 elif command -v apt >/dev/null 2>&1; then
   l=$(apt list --upgradable 2>/dev/null | grep -c upgradable)
