@@ -27,6 +27,7 @@ os.environ['PATH'] = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/b
 # Todo lo propio de cada servidor va en /etc/vigilar-ssh.json (ver ejemplo en el LEEME).
 CFG_DEFAULT = {
     'correo': '',            # a quién avisar; vacío = no manda correos (sólo bitácora)
+    'celular': '',           # opcional: correo que se vuelve notificación (p. ej. Pushover); recibe un aviso corto
     'remitente': '',         # vacío = root@<nombre del servidor>
     # Nombre para mostrar por huella (si falta, se usa el comentario de la llave)
     'nombres': {},
@@ -273,6 +274,26 @@ def enviar(cfg, asunto, cuerpo, simular=False):
     subprocess.run(['/usr/sbin/sendmail', '-t'], input=msg.encode('utf-8'), timeout=30)
 
 
+def avisar_celular(cfg, titulo, lineas, simular=False):
+    """Aviso corto para el teléfono (pasarela de correo a notificación, p. ej. Pushover)."""
+    if not cfg.get('celular'):
+        return
+    texto = '\n'.join(lineas)[:900] + '\n\nDetalle completo en el correo.'
+    if simular:
+        print('--- CELULAR (simulado) ---\n%s\n%s' % (titulo, texto))
+        return
+    remitente = cfg.get('remitente') or 'root@' + os.uname()[1]
+    msg = ('To: %s\nFrom: Vigilancia SSH <%s>\nSubject: %s\nContent-Type: text/plain; charset=UTF-8\n'
+           'Content-Transfer-Encoding: 8bit\n\n%s\n') % (cfg['celular'], remitente, titulo, texto)
+    subprocess.run(['/usr/sbin/sendmail', '-t'], input=msg.encode('utf-8'), timeout=30)
+
+
+def corto(a):
+    lugar = a.get('pais') or ''
+    return '%s → %s desde %s%s (%s, %s)' % (a['quien'], a['usuario'], a['ip'], (' · ' + lugar) if lugar else '',
+                                            a['metodo'], a['fecha'][11:16])
+
+
 def describir(a):
     lugar = ', '.join(x for x in (a.get('pais'), a.get('red')) if x) or 'lugar desconocido'
     return ('- %s · cuenta %s · %s\n  quién: %s\n  desde: %s (%s)' %
@@ -292,6 +313,7 @@ def main():
     llaves_ahora = foto_llaves()
     sshd_ahora = config_sshd()
     avisos = []
+    cortos = []
 
     if primera:
         # Siembra: todo lo que ya está en los registros cuenta como conocido.
@@ -349,6 +371,7 @@ def main():
             grupo = [a for a in raros if a['tipo'] == tipo]
             if grupo:
                 avisos.append((tipo, titulo + ':\n' + '\n'.join(describir(a) for a in grupo)))
+                cortos.extend(corto(a) for a in grupo)
 
     # Alertas por cambios de llaves / configuración
     if not primera:
@@ -375,11 +398,13 @@ def main():
                 cambios.append('- %s cambió%s' % (ruta, (' — ' + ' / '.join(det)) if det else ' (mismo juego de llaves)'))
         if cambios:
             avisos.append(('llaves', 'Cambiaron las llaves autorizadas:\n' + '\n'.join(cambios)))
+            cortos.append('Cambiaron las llaves SSH autorizadas (%d archivo%s).' % (len(cambios), '' if len(cambios) == 1 else 's'))
         sa = est.get('sshd', {})
         dif = ['- %s: %s → %s' % (k, sa.get(k, '(nada)'), sshd_ahora.get(k, '(nada)'))
                for k in sorted(set(sa) | set(sshd_ahora)) if sa.get(k) != sshd_ahora.get(k)]
         if dif and sshd_ahora:
             avisos.append(('sshd', 'Cambió la configuración de acceso SSH:\n' + '\n'.join(dif)))
+            cortos.append('Cambió la configuración de acceso SSH.')
 
     if avisos:
         tipos = {t for t, _ in avisos}
@@ -394,6 +419,8 @@ def main():
                    'quitar la llave, cambiar contraseñas y revisar qué se hizo.\n'
                    'Servidor: %s · vigilante %s' % (os.uname()[1], os.path.abspath(__file__)))
         enviar(cfg, asunto, cuerpo, simular)
+        titulo = ('🚨 ' if grave else '') + ('ACCESO INDEBIDO? ' if grave else '') + 'SSH servidor ' + os.uname()[1].split('.')[0]
+        avisar_celular(cfg, titulo, cortos, simular)
         log('AVISO: ' + asunto.replace('\n', ' '))
 
     # Guardar estado

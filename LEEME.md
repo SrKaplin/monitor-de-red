@@ -131,6 +131,8 @@ install -m 600 vigilar-ssh.ejemplo.json /etc/vigilar-ssh.json      # y edítalo:
 echo '* * * * * root /usr/bin/flock -n /var/lib/vigilar-ssh/.lock /usr/bin/python3 /root/bin/vigilar-ssh.py >>/var/log/vigilar-ssh.log 2>&1' > /etc/cron.d/vigilar-ssh
 ```
 - `nombres`: huella → nombre para mostrar (las huellas salen con `ssh-keygen -lf ~/.ssh/authorized_keys`).
+- `celular` (opcional): una dirección de correo que se vuelve notificación en el teléfono (p. ej. la de
+  Pushover): recibe un aviso corto de cada alerta, con 🚨 si parece un acceso indebido.
 - `redes_proveedor`: rangos (CIDR) desde los que tu hosting entra con certificado a dar mantenimiento; fuera de
   ellos, avisa.
 - Probar sin enviar correo: `/root/bin/vigilar-ssh.py --simular`. Estado en `/var/lib/vigilar-ssh/`.
