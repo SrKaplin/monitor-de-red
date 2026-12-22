@@ -14,6 +14,7 @@ Además deja un resumen en JSON para el Monitor de Red (lo lee la cuenta indicad
 
 Configuración: /etc/vigilar-ssh.json   Estado: /var/lib/vigilar-ssh/
 Bitácora: /var/log/vigilar-ssh.log     Probar sin enviar: --simular
+Correo de ejemplo (sólo al correo, no al celular): --prueba
 """
 import glob, gzip, hashlib, ipaddress, json, os, pwd, re, subprocess, sys, time
 from datetime import datetime, timedelta
@@ -261,17 +262,138 @@ def interpretar(linea, est, cfg):
 
 # ── Correo ──────────────────────────────────────────────────────────────
 
-def enviar(cfg, asunto, cuerpo, simular=False):
+from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
+from html import escape as esc
+
+DIAS_ES = 'lunes martes miércoles jueves viernes sábado domingo'.split()
+MESES_ES = 'enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre'.split()
+PAISES_ES = {'Mexico': 'México', 'United States': 'Estados Unidos', 'Canada': 'Canadá', 'Spain': 'España',
+             'Germany': 'Alemania', 'France': 'Francia', 'Netherlands': 'Países Bajos', 'Russian Federation': 'Rusia',
+             'Brazil': 'Brasil', 'United Kingdom': 'Reino Unido', 'Japan': 'Japón', 'Singapore': 'Singapur',
+             'Korea, Republic of': 'Corea del Sur'}
+
+# Por tipo: (encabezado, explicación, ¿grave?)
+MOTIVOS = {
+    'contrasena': ('Entraron con CONTRASEÑA',
+                   'Una contraseña se puede adivinar; una llave no. Si nadie de tu equipo la usa, trátalo como sospechoso.', True),
+    'llave_desconocida': ('Entró una llave NO autorizada',
+                          'La llave no aparece en ningún authorized_keys del servidor. No debería ser posible.', True),
+    'cert_fuera': ('Certificado del proveedor desde fuera de sus redes',
+                   'El acceso de mantenimiento del hosting llegó desde una red que no es la suya.', True),
+    'conexion_nueva': ('Entrada desde un lugar nuevo',
+                       'Una llave conocida entró desde una conexión (IP) que el servidor nunca había visto.', False),
+    'llaves': ('Cambiaron las llaves autorizadas',
+               'Alguien agregó o quitó llaves con las que se puede entrar al servidor.', True),
+    'sshd': ('Cambió la configuración de acceso SSH',
+             'Se modificó cómo acepta conexiones el servidor (contraseñas, root, etc.).', False),
+}
+ASUNTO_CORTO = {'contrasena': 'entraron con contraseña', 'llave_desconocida': 'llave no autorizada',
+                'cert_fuera': 'certificado fuera de lugar', 'conexion_nueva': 'entrada desde un lugar nuevo',
+                'llaves': 'cambiaron las llaves', 'sshd': 'cambió la configuración'}
+
+ICONOS = {'contrasena': '🔑', 'llave_desconocida': '⛔', 'cert_fuera': '🏢',
+          'conexion_nueva': '📍', 'llaves': '🗝️', 'sshd': '⚙️'}
+
+# Estilos en línea y tablas: Outlook y Gmail ignoran casi todo lo demás.
+PLANTILLA_HTML = """<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light"><title>{titulo}</title></head>
+<body style="margin:0;padding:0;background:#eef1f5;-webkit-text-size-adjust:100%">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#eef1f5">{preencabezado}</div>
+<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background:#eef1f5">
+<tr><td align="center" style="padding:28px 12px">
+<table role="presentation" cellpadding="0" cellspacing="0" width="600" style="width:100%;max-width:600px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
+
+<tr><td style="padding:0 4px 12px;font-size:12px;letter-spacing:.12em;color:#667085;font-weight:600">
+VIGILANCIA SSH &nbsp;&middot;&nbsp; {srv}</td></tr>
+
+<tr><td style="background:#ffffff;border-radius:14px;border-top:5px solid {color};box-shadow:0 1px 3px rgba(16,24,40,.08)">
+<table role="presentation" cellpadding="0" cellspacing="0" width="100%">
+
+<tr><td style="padding:26px 28px 6px">
+<span style="display:inline-block;padding:4px 10px;border-radius:999px;background:{fondo};color:{color};font-size:12px;font-weight:700;letter-spacing:.06em">{etiqueta}</span>
+<h1 style="margin:14px 0 6px;font-size:22px;line-height:1.3;color:#101828;font-weight:700">{titulo}</h1>
+<p style="margin:0;font-size:15px;line-height:1.5;color:#475467">{subtitulo}</p>
+</td></tr>
+
+<tr><td style="padding:18px 28px 8px">{bloques}</td></tr>
+
+<tr><td style="padding:8px 28px 28px">
+<p style="margin:0 0 10px;font-size:13px;letter-spacing:.08em;color:#667085;font-weight:700">¿QUÉ HAGO?</p>
+<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:0 0 8px;background:#ecfdf3;border-radius:10px">
+<tr><td style="padding:12px 16px;font-size:14px;line-height:1.5;color:#054f31">
+<b>✅ Si fuiste tú o alguien de tu equipo:</b> nada. Ya queda registrado como conocido y no vuelve a avisar.
+</td></tr></table>
+<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background:#fef3f2;border-radius:10px">
+<tr><td style="padding:12px 16px;font-size:14px;line-height:1.5;color:#7a271a">
+<b>🚨 Si NO lo reconoces, es una emergencia:</b><br>
+1. Quita la llave del <code style="font-family:Menlo,Consolas,monospace;font-size:13px">authorized_keys</code>.<br>
+2. Cambia las contraseñas del servidor.<br>
+3. Revisa qué se hizo (bitácora en <code style="font-family:Menlo,Consolas,monospace;font-size:13px">/var/log/secure</code>).
+</td></tr></table>
+</td></tr>
+
+</table></td></tr>
+
+<tr><td style="padding:16px 4px 0;font-size:12px;line-height:1.6;color:#98a2b3">
+Servidor <b style="color:#667085">{srv_full}</b><br>Vigilante {ruta} &middot; avisa solo cuando algo sale de lo normal.
+</td></tr>
+
+</table></td></tr></table></body></html>"""
+
+
+def fecha_humana(f):
+    """'2026-12-22 09:01:18' → 'martes 22 de diciembre, 09:01:18' (hora del servidor)."""
+    try:
+        d = datetime.strptime(f, '%Y-%m-%d %H:%M:%S')
+        return '%s %d de %s, %s' % (DIAS_ES[d.weekday()], d.day, MESES_ES[d.month - 1], d.strftime('%H:%M:%S'))
+    except Exception:
+        return f
+
+
+def pais_es(a):
+    p = a.get('pais') or ''
+    return PAISES_ES.get(p, p)
+
+
+def lugar_de(a):
+    return ', '.join(x for x in (pais_es(a), a.get('red')) if x) or 'lugar desconocido'
+
+
+def zona_servidor():
+    return 'hora del servidor, ' + (time.strftime('%Z') or '?')
+
+
+def armar_mensaje(para, remitente, asunto, texto, html=None):
+    msg = EmailMessage()
+    msg['Subject'] = asunto            # EmailMessage lo codifica (RFC 2047): acentos y emoji llegan bien
+    msg['From'] = 'Vigilancia SSH <%s>' % remitente
+    msg['To'] = para
+    msg['Date'] = formatdate(localtime=True)
+    msg['Message-ID'] = make_msgid(domain=os.uname()[1])
+    msg.set_content(texto, charset='utf-8')
+    if html:
+        msg.add_alternative(html, subtype='html', charset='utf-8')
+    return msg
+
+
+def mandar(msg):
+    subprocess.run(['/usr/sbin/sendmail', '-t', '-oi'], input=msg.as_bytes(), timeout=30)
+
+
+def enviar(cfg, asunto, texto, html=None, simular=False):
     if not cfg.get('correo'):
         return
     if not cfg.get('remitente'):
         cfg['remitente'] = 'root@' + os.uname()[1]
     if simular:
-        print('--- CORREO (simulado) ---\nAsunto: %s\n\n%s' % (asunto, cuerpo))
+        print('--- CORREO (simulado) ---\nAsunto: %s\n\n%s' % (asunto, texto))
+        if html and os.environ.get('VIGILAR_HTML'):   # para ver el diseño: VIGILAR_HTML=/tmp/x.html
+            with open(os.environ['VIGILAR_HTML'], 'w', encoding='utf-8') as fh:
+                fh.write(html)
         return
-    msg = ('To: %s\nFrom: Vigilancia SSH <%s>\nSubject: %s\nContent-Type: text/plain; charset=UTF-8\n'
-           'Content-Transfer-Encoding: 8bit\n\n%s\n') % (cfg['correo'], cfg['remitente'], asunto, cuerpo)
-    subprocess.run(['/usr/sbin/sendmail', '-t'], input=msg.encode('utf-8'), timeout=30)
+    mandar(armar_mensaje(cfg['correo'], cfg['remitente'], asunto, texto, html))
 
 
 def avisar_celular(cfg, titulo, lineas, simular=False):
@@ -283,27 +405,147 @@ def avisar_celular(cfg, titulo, lineas, simular=False):
         print('--- CELULAR (simulado) ---\n%s\n%s' % (titulo, texto))
         return
     remitente = cfg.get('remitente') or 'root@' + os.uname()[1]
-    msg = ('To: %s\nFrom: Vigilancia SSH <%s>\nSubject: %s\nContent-Type: text/plain; charset=UTF-8\n'
-           'Content-Transfer-Encoding: 8bit\n\n%s\n') % (cfg['celular'], remitente, titulo, texto)
-    subprocess.run(['/usr/sbin/sendmail', '-t'], input=msg.encode('utf-8'), timeout=30)
+    mandar(armar_mensaje(cfg['celular'], remitente, titulo, texto))
 
 
 def corto(a):
-    lugar = a.get('pais') or ''
+    lugar = pais_es(a)
     return '%s → %s desde %s%s (%s, %s)' % (a['quien'], a['usuario'], a['ip'], (' · ' + lugar) if lugar else '',
                                             a['metodo'], a['fecha'][11:16])
 
 
 def describir(a):
-    lugar = ', '.join(x for x in (a.get('pais'), a.get('red')) if x) or 'lugar desconocido'
-    return ('- %s · cuenta %s · %s\n  quién: %s\n  desde: %s (%s)' %
-            (a['fecha'], a['usuario'], a['metodo'], a['quien'], a['ip'], lugar))
+    return ('  Quién:   %s\n  Cuenta:  %s%s\n  Cómo:    %s\n  Desde:   %s (%s)\n'
+            '           https://ipinfo.io/%s\n  Cuándo:  %s (%s)' %
+            (a['quien'], a['usuario'], ' (control total del servidor)' if a['usuario'] == 'root' else '',
+             a['metodo'], a['ip'], lugar_de(a), a['ip'], fecha_humana(a['fecha']), zona_servidor()))
+
+
+def armar_correo(avisos, servidor, prueba=False):
+    """avisos: lista de (tipo, elementos); elementos = accesos (dict) o líneas de texto.
+    Devuelve (asunto, texto, html, grave)."""
+    tipos = [t for t, _ in avisos]
+    grave = any(MOTIVOS[t][2] for t in tipos)
+    nombre_srv = servidor.split('.')[0]
+    accesos = [x for _, el in avisos for x in el if isinstance(x, dict)]
+    un_acceso = accesos[0] if len(avisos) == 1 and len(accesos) == 1 else None
+
+    # Titular: si es un solo acceso, decir quién, a qué cuenta y desde dónde.
+    if un_acceso:
+        a = un_acceso
+        titulo = '%s entró a %s' % (a['quien'], a['usuario'])
+        asunto = '%s: %s → %s%s' % (MOTIVOS[tipos[0]][0], a['quien'], a['usuario'],
+                                    (' desde ' + pais_es(a)) if pais_es(a) else '')
+        subtitulo = MOTIVOS[tipos[0]][1]
+        pre = '%s → %s desde %s (%s), %s' % (a['quien'], a['usuario'], a['ip'], lugar_de(a), fecha_humana(a['fecha']))
+    elif len(avisos) == 1:
+        titulo = MOTIVOS[tipos[0]][0]
+        asunto = 'SSH: ' + ASUNTO_CORTO[tipos[0]]
+        subtitulo = MOTIVOS[tipos[0]][1]
+        pre = subtitulo
+    else:
+        titulo = '%d alertas de acceso SSH' % len(avisos)
+        asunto = 'SSH: ' + ', '.join(ASUNTO_CORTO[t] for t in tipos)
+        subtitulo = 'Revisa cada una abajo.'
+        pre = ', '.join(ASUNTO_CORTO[t] for t in tipos)
+    asunto = ('[PRUEBA] ' if prueba else '') + ('🚨 ' if grave else '🔐 ') + asunto
+
+    # Texto plano (lo que ven los clientes sin HTML)
+    partes = []
+    if prueba:
+        partes.append('*** CORREO DE PRUEBA: los datos son de ejemplo, no pasó nada. ***')
+    for t, el in avisos:
+        enc, expl, _ = MOTIVOS[t]
+        cuerpo = '\n\n'.join(describir(x) if isinstance(x, dict) else '  - ' + x for x in el)
+        partes.append('%s\n%s\n\n%s' % (enc.upper(), expl, cuerpo))
+    texto = '\n\n'.join(partes)
+    texto += ('\n\n¿QUÉ HAGO?\n'
+              '- Si fuiste tú o alguien de tu equipo: nada. Ya queda registrado como conocido y no vuelve a avisar.\n'
+              '- Si NO lo reconoces, es una emergencia:\n'
+              '  1. Quita la llave del authorized_keys.\n'
+              '  2. Cambia las contraseñas del servidor.\n'
+              '  3. Revisa qué se hizo (bitácora en /var/log/secure).\n'
+              '\n—\nServidor %s · vigilante %s\n' % (servidor, os.path.abspath(__file__)))
+
+    # HTML
+    etiqueta_fila = ('<td style="padding:7px 16px 7px 0;width:76px;font-size:12px;letter-spacing:.06em;'
+                     'color:#667085;font-weight:600;vertical-align:top;white-space:nowrap">%s</td>')
+    valor_fila = '<td style="padding:7px 0;font-size:15px;line-height:1.45;color:#101828">%s</td>'
+    gris = '<span style="color:#667085;font-size:13px">%s</span>'
+    bloques = []
+    if prueba:
+        bloques.append('<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:0 0 16px;'
+                       'border:1px dashed #98a2b3;border-radius:10px"><tr><td style="padding:10px 14px;font-size:13px;'
+                       'color:#475467">🧪 <b>Correo de prueba.</b> Los datos son de ejemplo: no pasó nada en el servidor.'
+                       '</td></tr></table>')
+    for t, el in avisos:
+        enc, expl, g = MOTIVOS[t]
+        h = ''
+        if not un_acceso:
+            h += ('<p style="margin:0 0 4px;font-size:16px;font-weight:700;color:%s">%s&nbsp; %s</p>'
+                  '<p style="margin:0 0 12px;font-size:14px;color:#475467">%s</p>'
+                  % ('#b42318' if g else '#b54708', ICONOS[t], esc(enc), esc(expl)))
+        for x in el:
+            if isinstance(x, dict):
+                cuenta = '<b>%s</b>' % esc(x['usuario'])
+                if x['usuario'] == 'root':
+                    cuenta += ' &nbsp;' + gris % 'control total del servidor'
+                desde = ('<span style="font-family:Menlo,Consolas,monospace;font-size:14px;background:#f2f4f7;'
+                         'padding:2px 7px;border-radius:5px">%s</span>&nbsp; %s<br>'
+                         '<a href="https://ipinfo.io/%s" style="color:#1570ef;text-decoration:none;font-size:13px;'
+                         'font-weight:600">Ver de quién es esta IP &rarr;</a>'
+                         % (esc(x['ip']), esc(lugar_de(x)), esc(x['ip'])))
+                filas = ''.join('<tr>%s%s</tr>' % (etiqueta_fila % k, valor_fila % v) for k, v in (
+                    ('QUIÉN', '<b>%s</b>' % esc(x['quien'])),
+                    ('CUENTA', cuenta),
+                    ('CÓMO', 'con %s' % esc(x['metodo'])),
+                    ('DESDE', desde),
+                    ('CUÁNDO', '%s<br>%s' % (esc(fecha_humana(x['fecha'])), gris % esc(zona_servidor()))),
+                ))
+                h += ('<table role="presentation" cellpadding="0" cellspacing="0" width="100%%" style="margin:0 0 14px;'
+                      'background:#f9fafb;border:1px solid #eaecf0;border-radius:10px"><tr><td style="padding:12px 18px">'
+                      '<table role="presentation" cellpadding="0" cellspacing="0" width="100%%">%s</table>'
+                      '</td></tr></table>' % filas)
+            else:
+                h += ('<p style="margin:0 0 8px;padding:9px 12px;background:#f9fafb;border:1px solid #eaecf0;'
+                      'border-radius:8px;font-size:13px;line-height:1.5;font-family:Menlo,Consolas,monospace;'
+                      'color:#101828">%s</p>' % esc(x))
+        bloques.append(h)
+
+    icono = ICONOS[tipos[0]] if len(tipos) == 1 else ('🚨' if grave else '🔐')
+    html = PLANTILLA_HTML.format(
+        color='#d92d20' if grave else '#dc6803', fondo='#fef3f2' if grave else '#fffaeb',
+        etiqueta='URGENTE · REVÍSALO YA' if grave else 'PARA REVISAR',
+        titulo=esc(icono + ' ' + titulo).replace(icono, icono + '&nbsp;', 1), subtitulo=esc(subtitulo),
+        preencabezado=esc(pre), srv=esc(nombre_srv.upper()), srv_full=esc(servidor),
+        ruta=esc(os.path.abspath(__file__)),
+        bloques=''.join(bloques))
+    return asunto, texto, html, grave
+
+
+def correo_de_prueba(cfg, simular=False):
+    """--prueba: manda un aviso de ejemplo SOLO al correo (no al celular) para ver cómo se ve."""
+    if not cfg.get('correo'):
+        print('No hay "correo" en %s: no hay a quién mandar la prueba.' % CONFIG)
+        return
+    ahora = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    ejemplo = {'fecha': ahora, 'usuario': 'root', 'ip': '203.0.113.7', 'metodo': 'llave',
+               'quien': 'Ejemplo (llave de prueba)', 'pais': 'Mexico', 'red': 'Proveedor de ejemplo',
+               'tipo': 'conexion_nueva'}
+    asunto, texto, html, _ = armar_correo([('conexion_nueva', [ejemplo])], os.uname()[1], prueba=True)
+    enviar(cfg, asunto, texto, html, simular)
+    log('PRUEBA: correo de ejemplo a %s' % cfg['correo'])
 
 
 # ── Principal ───────────────────────────────────────────────────────────
 
 def main():
     simular = '--simular' in sys.argv
+    if '--prueba' in sys.argv:
+        cfg = dict(CFG_DEFAULT)
+        cfg.update(cargar_json(CONFIG, {}))
+        correo_de_prueba(cfg, simular)
+        return
     os.makedirs(DIR_ESTADO, mode=0o700, exist_ok=True)
     cfg = dict(CFG_DEFAULT)
     cfg.update(cargar_json(CONFIG, {}))
@@ -361,16 +603,10 @@ def main():
         for a in raros:
             a['pais'] = pais(a['ip'])
             a['red'] = red_de(a['ip'])
-        motivos = {
-            'contrasena': 'Entraron con CONTRASEÑA',
-            'llave_desconocida': 'Entró una llave que NO está autorizada en ningún archivo',
-            'cert_fuera': 'El certificado del proveedor entró desde FUERA de sus redes',
-            'conexion_nueva': 'Entrada desde una conexión nueva (llave conocida, lugar nunca visto)',
-        }
-        for tipo, titulo in motivos.items():
+        for tipo in ('contrasena', 'llave_desconocida', 'cert_fuera', 'conexion_nueva'):
             grupo = [a for a in raros if a['tipo'] == tipo]
             if grupo:
-                avisos.append((tipo, titulo + ':\n' + '\n'.join(describir(a) for a in grupo)))
+                avisos.append((tipo, grupo))
                 cortos.extend(corto(a) for a in grupo)
 
     # Alertas por cambios de llaves / configuración
@@ -380,9 +616,9 @@ def main():
         for ruta in sorted(set(antes) | set(llaves_ahora)):
             a, b = antes.get(ruta), llaves_ahora.get(ruta)
             if a and not b:
-                cambios.append('- Se BORRÓ el archivo %s' % ruta)
+                cambios.append('Se BORRÓ el archivo %s' % ruta)
             elif b and not a:
-                cambios.append('- Archivo NUEVO %s con %d llave(s): %s' %
+                cambios.append('Archivo NUEVO %s con %d llave(s): %s' %
                                (ruta, len(b['llaves']), ', '.join(c for _, c in b['llaves']) or '(sin llaves legibles)'))
             elif a['sha'] != b['sha']:
                 nm = cfg.get('nombres', {})
@@ -395,31 +631,22 @@ def main():
                     det.append('se AGREGÓ: ' + '; '.join(agreg))
                 if quit_:
                     det.append('se quitó: ' + '; '.join(quit_))
-                cambios.append('- %s cambió%s' % (ruta, (' — ' + ' / '.join(det)) if det else ' (mismo juego de llaves)'))
+                cambios.append('%s cambió%s' % (ruta, (' — ' + ' / '.join(det)) if det else ' (mismo juego de llaves)'))
         if cambios:
-            avisos.append(('llaves', 'Cambiaron las llaves autorizadas:\n' + '\n'.join(cambios)))
+            avisos.append(('llaves', cambios))
             cortos.append('Cambiaron las llaves SSH autorizadas (%d archivo%s).' % (len(cambios), '' if len(cambios) == 1 else 's'))
         sa = est.get('sshd', {})
-        dif = ['- %s: %s → %s' % (k, sa.get(k, '(nada)'), sshd_ahora.get(k, '(nada)'))
+        dif = ['%s: %s → %s' % (k, sa.get(k, '(nada)'), sshd_ahora.get(k, '(nada)'))
                for k in sorted(set(sa) | set(sshd_ahora)) if sa.get(k) != sshd_ahora.get(k)]
         if dif and sshd_ahora:
-            avisos.append(('sshd', 'Cambió la configuración de acceso SSH:\n' + '\n'.join(dif)))
+            avisos.append(('sshd', dif))
             cortos.append('Cambió la configuración de acceso SSH.')
 
     if avisos:
-        tipos = {t for t, _ in avisos}
-        grave = tipos & {'contrasena', 'llave_desconocida', 'cert_fuera', 'llaves'}
-        asunto = ('⚠️ ' if grave else '') + 'Acceso SSH al servidor: ' + ', '.join(
-            {'contrasena': 'con contraseña', 'llave_desconocida': 'llave desconocida',
-             'cert_fuera': 'certificado fuera de lugar', 'conexion_nueva': 'conexión nueva',
-             'llaves': 'cambiaron las llaves', 'sshd': 'cambió la configuración'}[t] for t, _ in avisos)
-        cuerpo = '\n\n'.join(txt for _, txt in avisos)
-        cuerpo += ('\n\n—\nSi lo reconoces (por ejemplo, entraste tú de viaje), no hay que hacer nada: '
-                   'esa conexión ya queda como conocida.\nSi NO lo reconoces, avisa de inmediato: hay que '
-                   'quitar la llave, cambiar contraseñas y revisar qué se hizo.\n'
-                   'Servidor: %s · vigilante %s' % (os.uname()[1], os.path.abspath(__file__)))
-        enviar(cfg, asunto, cuerpo, simular)
-        titulo = ('🚨 ' if grave else '') + ('ACCESO INDEBIDO? ' if grave else '') + 'SSH servidor ' + os.uname()[1].split('.')[0]
+        servidor = os.uname()[1]
+        asunto, texto, html, grave = armar_correo(avisos, servidor)
+        enviar(cfg, asunto, texto, html, simular)
+        titulo = ('🚨 ' if grave else '') + ('ACCESO INDEBIDO? ' if grave else '') + 'SSH servidor ' + servidor.split('.')[0]
         avisar_celular(cfg, titulo, cortos, simular)
         log('AVISO: ' + asunto.replace('\n', ' '))
 
