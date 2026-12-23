@@ -134,10 +134,19 @@ if command -v yum >/dev/null 2>&1; then
   t=$(timeout 90 yum -C -q $Y check-update 2>/dev/null | awk 'NF==3 && $2 ~ /[0-9]/' | wc -l)
   s=$(timeout 90 yum -C -q $Y updateinfo list security 2>/dev/null | wc -l)
   echo "yum|$t|$s"
+  # Fecha en que se publicó cada parche de seguridad pendiente (para saber cuánto lleva esperando)
+  [ "$s" != 0 ] && timeout 90 yum -C -q $Y updateinfo info security 2>/dev/null | awk '/Issued :/{print "EMITIDO|"$3}'
+  # ¿El servidor se actualiza solo? (cron con «yum update», yum-cron o dnf-automatic)
+  grep -hsE '^[^#]*(yum|dnf)[^|;&]* (update|upgrade)( *$| -)' /etc/cron.d/* /etc/crontab 2>/dev/null \
+    | grep -vE ' (update|upgrade) +(yum|dnf)$' | awk '{print "AUTO|cron|"$1" "$2" "$3" "$4" "$5}'
+  grep -qsE '^ *apply_updates *= *yes' /etc/yum/yum-cron.conf && systemctl is-enabled yum-cron >/dev/null 2>&1 && echo "AUTO|yum-cron|"
+  grep -qsE '^ *apply_updates *= *yes' /etc/dnf/automatic.conf && systemctl is-enabled dnf-automatic.timer >/dev/null 2>&1 && echo "AUTO|dnf-automatic|"
+  systemctl is-enabled dnf-automatic-install.timer >/dev/null 2>&1 && echo "AUTO|dnf-automatic|"
 elif command -v apt >/dev/null 2>&1; then
   l=$(apt list --upgradable 2>/dev/null | grep -c upgradable)
   s=$(apt list --upgradable 2>/dev/null | grep -c -- '-security')
   echo "apt|$l|$s"
+  apt-config dump 2>/dev/null | grep -q 'APT::Periodic::Unattended-Upgrade "1"' && echo "AUTO|unattended-upgrades|"
 else echo "?|?|?"; fi
 echo "@@@respaldos"
 W=/usr/local/cpanel/bin/whmapi1
@@ -171,6 +180,45 @@ FIN_SOPORTE = {
     ("ubuntu", "22.04"): "2027-06", ("ubuntu", "24.04"): "2029-05",
     ("debian", "9"): "2022-06", ("debian", "10"): "2024-06", ("debian", "11"): "2026-08", ("debian", "12"): "2028-06",
 }
+
+
+# Si el servidor se actualiza solo, un parche de seguridad pendiente es normal unos días (la tarea
+# semanal aún no corre). Sólo pasados estos días se considera que la actualización automática falló.
+ESPERA_AUTO_DIAS = 10
+DIAS_SEMANA = ["los domingos", "los lunes", "los martes", "los miércoles", "los jueves", "los viernes",
+               "los sábados", "los domingos"]
+
+
+def describir_cron(campos):
+    """«37 0 * * 4» → «los jueves 00:37». Si no es un caso simple, devuelve la expresión tal cual."""
+    p = campos.split()
+    if len(p) != 5 or not p[0].isdigit() or not p[1].isdigit():
+        return f"cron {campos}"
+    hora = f"{int(p[1]):02d}:{int(p[0]):02d}"
+    mi, dow = p[2:4], p[4]
+    if mi == ["*", "*"] and dow == "*":
+        return f"a diario {hora}"
+    if mi == ["*", "*"] and dow.isdigit() and int(dow) < 8:
+        return f"{DIAS_SEMANA[int(dow)]} {hora}"
+    return f"cron {campos}"
+
+
+def leer_auto_actualizacion(lineas):
+    """Lee las líneas EMITIDO|fecha y AUTO|tipo|cron que siguen al conteo de actualizaciones."""
+    emitidos, autos = [], []
+    for l in lineas:
+        p = l.strip().split("|")
+        if p[0] == "EMITIDO" and len(p) > 1:
+            try:
+                emitidos.append(time.mktime(time.strptime(p[1], "%Y-%m-%d")))
+            except ValueError:
+                pass
+        elif p[0] == "AUTO" and len(p) > 1:
+            d = describir_cron(p[2]) if p[1] == "cron" and len(p) > 2 else p[1]
+            if d not in autos:
+                autos.append(d)
+    return {"auto": ", ".join(autos) or None,
+            "dias_espera": int((time.time() - min(emitidos)) // 86400) if emitidos else None}
 
 
 def script_para(srv, profunda=False):
@@ -747,10 +795,12 @@ def leer_seguridad(sec, snap):
         top = lambda d: sorted(d.items(), key=lambda x: -x[1])[:8]
         snap["fallidos"] = {"total": len(ult), "ips": len(por_ip), "top_ips": top(por_ip), "top_usuarios": top(por_us),
                             "root": por_us.get("root", 0)}
-    up = (sec.get("actualizaciones") or ["?|?|?"])[0].split("|")
+    lin_up = sec.get("actualizaciones") or ["?|?|?"]
+    up = lin_up[0].split("|")
     if len(up) == 3 and up[1].isdigit():
         snap["actualizaciones"] = {"gestor": up[0], "total": int(up[1]),
-                                   "seguridad": int(up[2]) if up[2].isdigit() else None}
+                                   "seguridad": int(up[2]) if up[2].isdigit() else None,
+                                   **leer_auto_actualizacion(lin_up[1:])}
     else:
         snap["actualizaciones"] = None
     rs = sec.get("respaldos", [])
@@ -894,7 +944,15 @@ def evaluar(srv, snap, previo=None):
         alerta(2, "Hay actualizaciones que requieren reiniciar el servidor")
     up = snap.get("actualizaciones")
     if up and up.get("seguridad"):
-        alerta(2, f"{up['seguridad']} actualizaciones de seguridad pendientes")
+        n, dias, auto = up["seguridad"], up.get("dias_espera"), up.get("auto")
+        if not auto:
+            alerta(2, f"{n} actualizaciones de seguridad pendientes y el servidor no se actualiza solo")
+        elif dias is not None and dias > ESPERA_AUTO_DIAS:
+            # Se actualiza solo pero no las ha instalado: la actualización automática dejó de funcionar.
+            alerta(2, f"{n} parches de seguridad llevan {dias} días esperando aunque el servidor se "
+                      f"actualiza solo ({auto}): revisa que la actualización automática siga corriendo")
+        else:
+            alerta(1, f"{n} parches de seguridad nuevos; se instalan solos ({auto})")
     so = soporte_os(snap)
     if so and so[1] and not so[2]:
         alerta(2, f"Este sistema ya no recibe parches de seguridad (fin de soporte {so[0]})")

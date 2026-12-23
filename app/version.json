@@ -1,6 +1,15 @@
 {
-  "version": "1.8.0",
+  "version": "1.8.1",
   "novedades": [
+    {
+      "version": "1.8.1",
+      "fecha": "2026-12-23",
+      "cambios": [
+        "Servidores: si el servidor se actualiza solo (cron con yum update, yum-cron, dnf-automatic o unattended-upgrades), los parches de seguridad recién publicados ya no lo ponen en «Regular»: salen como aviso informativo con el día en que se instalan.",
+        "Sólo si un parche lleva más de 10 días esperando aunque haya actualización automática, avisa que esa actualización dejó de funcionar.",
+        "El detalle muestra cuándo se actualiza el servidor y cuántos días lleva esperando el parche más antiguo."
+      ]
+    },
     {
       "version": "1.8.0",
       "fecha": "2026-12-20",

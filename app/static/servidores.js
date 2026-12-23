@@ -178,7 +178,15 @@ const Srv = (() => {
     const items = [];
     if (sn.reinicio_pendiente !== null && sn.reinicio_pendiente !== undefined)
       items.push(fila(sn.reinicio_pendiente ? 2 : 0, sn.reinicio_pendiente ? "<b>Reinicio pendiente</b>: el kernel o librerías base se actualizaron" : "Sin reinicio pendiente"));
-    if (up) items.push(fila(up.seguridad ? 2 : (up.total ? 1 : 0), `<b>${up.total}</b> actualizaciones disponibles${up.seguridad !== null ? `, <b>${up.seguridad}</b> de seguridad` : ""} <small class="dim">(${esc(up.gestor)})</small>`));
+    if (up) {
+      // Con actualización automática, los parches recientes son normales: sólo preocupan si se atoran.
+      const atorado = up.auto && up.dias_espera != null && up.dias_espera > 10;
+      const nv = up.seguridad ? (up.auto && !atorado ? 1 : 2) : (up.total ? 1 : 0);
+      const espera = up.seguridad && up.dias_espera != null ? ` · el más antiguo lleva ${up.dias_espera === 0 ? "menos de un día" : up.dias_espera === 1 ? "1 día" : up.dias_espera + " días"}` : "";
+      const auto = up.auto ? `<br><small class="dim">Se actualiza solo: ${esc(up.auto)}${espera}</small>`
+        : (up.seguridad ? `<br><small class="dim">No encontré actualización automática: hay que instalarlas a mano (como root)${espera}</small>` : "");
+      items.push(fila(nv, `<b>${up.total}</b> actualizaciones disponibles${up.seguridad !== null ? `, <b>${up.seguridad}</b> de seguridad` : ""} <small class="dim">(${esc(up.gestor)})</small>${auto}`));
+    }
     else if (sn.profunda_ts) items.push(fila(null, "No pude saber si hay actualizaciones"));
     if (so) items.push(fila(so.vencido ? (so.extendido ? 1 : 2) : 0, so.vencido ? (so.extendido
       ? `El sistema terminó su soporte normal en ${so.fin}; recibe parches por <b>soporte extendido</b> (TuxCare)`
