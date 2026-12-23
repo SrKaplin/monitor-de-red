@@ -7,5 +7,14 @@
   "SHA256:huella-de-tu-llave": "Tu nombre (Mac)",
   "SHA256:huella-de-otra-llave": "Otra persona (laptop)"
  },
- "redes_proveedor": []
+ "redes_proveedor": [],
+ "estilo": {
+  "marca": "Tu|Empresa",
+  "signo": "",
+  "fuente_url": "",
+  "acento": "#2B4596",
+  "alerta": "#B3261E",
+  "papel": "#F2F3F1",
+  "tinta": "#16181D"
+ }
 }

@@ -19,7 +19,7 @@ Correo de ejemplo (sólo al correo, no al celular): --prueba
 import glob, gzip, hashlib, ipaddress, json, os, pwd, re, subprocess, sys, time
 from datetime import datetime, timedelta
 
-CONFIG = '/etc/vigilar-ssh.json'
+CONFIG = os.environ.get('VIGILAR_CONFIG') or '/etc/vigilar-ssh.json'   # la variable sirve para probar otra
 DIR_ESTADO = '/var/lib/vigilar-ssh'
 ESTADO = DIR_ESTADO + '/estado.json'
 LOG = '/var/log/secure'
@@ -37,6 +37,8 @@ CFG_DEFAULT = {
     # Usuario (sin root) que podrá leer el resumen; el Monitor de Red lo busca en ~/.vigilar-ssh/accesos.json
     'json_usuario': '',
     'max_accesos_json': 300,
+    # Aspecto del correo (colores, tipografía, nombre de tu marca): ver ESTILO_DEFAULT
+    'estilo': {},
 }
 
 RE_ACEPTADO = re.compile(
@@ -292,52 +294,57 @@ ASUNTO_CORTO = {'contrasena': 'entraron con contraseña', 'llave_desconocida': '
                 'cert_fuera': 'certificado fuera de lugar', 'conexion_nueva': 'entrada desde un lugar nuevo',
                 'llaves': 'cambiaron las llaves', 'sshd': 'cambió la configuración'}
 
-ICONOS = {'contrasena': '🔑', 'llave_desconocida': '⛔', 'cert_fuera': '🏢',
-          'conexion_nueva': '📍', 'llaves': '🗝️', 'sshd': '⚙️'}
+# Aspecto del correo. Todo es configurable en "estilo" de /etc/vigilar-ssh.json (p. ej. con los colores
+# y la tipografía de tu marca); lo que falte se toma de aquí.
+ESTILO_DEFAULT = {
+    'marca': '',                 # texto del logotipo; un "|" separa la parte fuerte de la ligera: "Mi|Empresa"
+    'signo': '',                 # opcional: un carácter antes del nombre, en color de acento (p. ej. "+")
+    'fuente_url': '',            # opcional: hoja de Google Fonts (Apple Mail la usa; Outlook cae a la de respaldo)
+    'fuente_titulo': "-apple-system,'Segoe UI',Helvetica,Arial,sans-serif",
+    'fuente_texto': "-apple-system,'Segoe UI',Helvetica,Arial,sans-serif",
+    'titulo_peso': '700', 'titulo_espaciado': '-.02em',
+    'papel': '#F2F3F1', 'blanco': '#FFFFFF', 'tinta': '#16181D', 'gris': '#5B606A', 'linea': '#D9DBD6',
+    'acento': '#2B4596',         # enlaces y detalles
+    'alerta': '#B3261E',         # lo urgente
+}
 
-# Estilos en línea y tablas: Outlook y Gmail ignoran casi todo lo demás.
 PLANTILLA_HTML = """<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="light"><title>{titulo}</title></head>
-<body style="margin:0;padding:0;background:#eef1f5;-webkit-text-size-adjust:100%">
-<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#eef1f5">{preencabezado}</div>
-<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background:#eef1f5">
-<tr><td align="center" style="padding:28px 12px">
-<table role="presentation" cellpadding="0" cellspacing="0" width="600" style="width:100%;max-width:600px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
+<meta name="color-scheme" content="light only"><title>{titulo_txt}</title>{fuente_link}</head>
+<body style="margin:0;padding:0;background:{papel};-webkit-text-size-adjust:100%">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:{papel}">{preencabezado}</div>
+<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background:{papel}">
+<tr><td align="center" style="padding:32px 16px 40px">
+<table role="presentation" cellpadding="0" cellspacing="0" width="580" style="width:100%;max-width:580px;font-family:{fuente_texto};color:{tinta}">
 
-<tr><td style="padding:0 4px 12px;font-size:12px;letter-spacing:.12em;color:#667085;font-weight:600">
-VIGILANCIA SSH &nbsp;&middot;&nbsp; {srv}</td></tr>
+<tr><td style="padding:0 0 14px;border-bottom:1px solid {tinta}">
+<table role="presentation" cellpadding="0" cellspacing="0" width="100%"><tr>
+<td style="font-family:{fuente_titulo};font-size:17px;letter-spacing:-.01em;color:{tinta}">{marca}</td>
+<td align="right" style="font-size:12px;color:{gris};letter-spacing:.04em">Vigilancia SSH &middot; {srv}</td>
+</tr></table></td></tr>
 
-<tr><td style="background:#ffffff;border-radius:14px;border-top:5px solid {color};box-shadow:0 1px 3px rgba(16,24,40,.08)">
-<table role="presentation" cellpadding="0" cellspacing="0" width="100%">
-
-<tr><td style="padding:26px 28px 6px">
-<span style="display:inline-block;padding:4px 10px;border-radius:999px;background:{fondo};color:{color};font-size:12px;font-weight:700;letter-spacing:.06em">{etiqueta}</span>
-<h1 style="margin:14px 0 6px;font-size:22px;line-height:1.3;color:#101828;font-weight:700">{titulo}</h1>
-<p style="margin:0;font-size:15px;line-height:1.5;color:#475467">{subtitulo}</p>
+<tr><td style="padding:34px 0 0">
+<p style="margin:0 0 12px;font-size:12px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:{color_estado}">{etiqueta}</p>
+<h1 style="margin:0 0 12px;font-family:{fuente_titulo};font-size:30px;line-height:1.15;font-weight:{titulo_peso};letter-spacing:{titulo_espaciado};color:{tinta}">{titulo}</h1>
+<p style="margin:0;font-size:16px;line-height:1.55;color:{gris}">{subtitulo}</p>
 </td></tr>
 
-<tr><td style="padding:18px 28px 8px">{bloques}</td></tr>
+<tr><td style="padding:28px 0 0">{bloques}</td></tr>
 
-<tr><td style="padding:8px 28px 28px">
-<p style="margin:0 0 10px;font-size:13px;letter-spacing:.08em;color:#667085;font-weight:700">¿QUÉ HAGO?</p>
-<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:0 0 8px;background:#ecfdf3;border-radius:10px">
-<tr><td style="padding:12px 16px;font-size:14px;line-height:1.5;color:#054f31">
-<b>✅ Si fuiste tú o alguien de tu equipo:</b> nada. Ya queda registrado como conocido y no vuelve a avisar.
-</td></tr></table>
-<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background:#fef3f2;border-radius:10px">
-<tr><td style="padding:12px 16px;font-size:14px;line-height:1.5;color:#7a271a">
-<b>🚨 Si NO lo reconoces, es una emergencia:</b><br>
-1. Quita la llave del <code style="font-family:Menlo,Consolas,monospace;font-size:13px">authorized_keys</code>.<br>
-2. Cambia las contraseñas del servidor.<br>
-3. Revisa qué se hizo (bitácora en <code style="font-family:Menlo,Consolas,monospace;font-size:13px">/var/log/secure</code>).
-</td></tr></table>
-</td></tr>
-
+<tr><td style="padding:34px 0 0">
+<p style="margin:0 0 14px;font-family:{fuente_titulo};font-size:19px;font-weight:{titulo_peso};letter-spacing:{titulo_espaciado};color:{tinta}">Qué hacer</p>
+<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="font-size:15px;line-height:1.55">
+<tr><td style="padding:12px 0;border-top:1px solid {linea};width:150px;vertical-align:top;color:{tinta};font-weight:600">Si fuiste tú</td>
+<td style="padding:12px 0;border-top:1px solid {linea};color:{gris}">o alguien de tu equipo: nada. Ya queda registrado como conocido y no vuelve a avisar.</td></tr>
+<tr><td style="padding:12px 0;border-top:1px solid {linea};border-bottom:1px solid {linea};vertical-align:top;color:{alerta};font-weight:600">Si no lo reconoces</td>
+<td style="padding:12px 0;border-top:1px solid {linea};border-bottom:1px solid {linea};color:{tinta}">Es una emergencia.<br>
+<span style="color:{gris}">1.</span> Quita la llave del <span style="font-family:Menlo,Consolas,monospace;font-size:13px">authorized_keys</span>.<br>
+<span style="color:{gris}">2.</span> Cambia las contraseñas del servidor.<br>
+<span style="color:{gris}">3.</span> Revisa qué se hizo (<span style="font-family:Menlo,Consolas,monospace;font-size:13px">/var/log/secure</span>).</td></tr>
 </table></td></tr>
 
-<tr><td style="padding:16px 4px 0;font-size:12px;line-height:1.6;color:#98a2b3">
-Servidor <b style="color:#667085">{srv_full}</b><br>Vigilante {ruta} &middot; avisa solo cuando algo sale de lo normal.
+<tr><td style="padding:30px 0 0;font-size:12px;line-height:1.6;color:{gris}">
+{srv_full} &middot; {ruta}<br>Este aviso sólo llega cuando algo sale de lo normal.
 </td></tr>
 
 </table></td></tr></table></body></html>"""
@@ -421,9 +428,11 @@ def describir(a):
              a['metodo'], a['ip'], lugar_de(a), a['ip'], fecha_humana(a['fecha']), zona_servidor()))
 
 
-def armar_correo(avisos, servidor, prueba=False):
+def armar_correo(avisos, servidor, prueba=False, estilo=None):
     """avisos: lista de (tipo, elementos); elementos = accesos (dict) o líneas de texto.
     Devuelve (asunto, texto, html, grave)."""
+    e = dict(ESTILO_DEFAULT)
+    e.update(estilo or {})
     tipos = [t for t, _ in avisos]
     grave = any(MOTIVOS[t][2] for t in tipos)
     nombre_srv = servidor.split('.')[0]
@@ -448,7 +457,7 @@ def armar_correo(avisos, servidor, prueba=False):
         asunto = 'SSH: ' + ', '.join(ASUNTO_CORTO[t] for t in tipos)
         subtitulo = 'Revisa cada una abajo.'
         pre = ', '.join(ASUNTO_CORTO[t] for t in tipos)
-    asunto = ('[PRUEBA] ' if prueba else '') + ('🚨 ' if grave else '🔐 ') + asunto
+    asunto = ('[PRUEBA] ' if prueba else '') + ('URGENTE · ' if grave else '') + asunto
 
     # Texto plano (lo que ven los clientes sin HTML)
     partes = []
@@ -459,7 +468,7 @@ def armar_correo(avisos, servidor, prueba=False):
         cuerpo = '\n\n'.join(describir(x) if isinstance(x, dict) else '  - ' + x for x in el)
         partes.append('%s\n%s\n\n%s' % (enc.upper(), expl, cuerpo))
     texto = '\n\n'.join(partes)
-    texto += ('\n\n¿QUÉ HAGO?\n'
+    texto += ('\n\nQUÉ HACER\n'
               '- Si fuiste tú o alguien de tu equipo: nada. Ya queda registrado como conocido y no vuelve a avisar.\n'
               '- Si NO lo reconoces, es una emergencia:\n'
               '  1. Quita la llave del authorized_keys.\n'
@@ -467,59 +476,66 @@ def armar_correo(avisos, servidor, prueba=False):
               '  3. Revisa qué se hizo (bitácora en /var/log/secure).\n'
               '\n—\nServidor %s · vigilante %s\n' % (servidor, os.path.abspath(__file__)))
 
-    # HTML
-    etiqueta_fila = ('<td style="padding:7px 16px 7px 0;width:76px;font-size:12px;letter-spacing:.06em;'
-                     'color:#667085;font-weight:600;vertical-align:top;white-space:nowrap">%s</td>')
-    valor_fila = '<td style="padding:7px 0;font-size:15px;line-height:1.45;color:#101828">%s</td>'
-    gris = '<span style="color:#667085;font-size:13px">%s</span>'
+    # HTML: tablas y estilos en línea (Outlook y Gmail ignoran casi todo lo demás)
+    mono = 'font-family:Menlo,Consolas,monospace;font-size:14px'
+    gris = '<span style="color:%s">%%s</span>' % e['gris']
+
+    def fila(k, v, ultima=False):
+        borde = 'border-top:1px solid %s;%s' % (e['linea'], ('border-bottom:1px solid %s;' % e['linea']) if ultima else '')
+        return ('<tr><td style="%spadding:11px 0;width:110px;vertical-align:top;font-size:13px;color:%s">%s</td>'
+                '<td style="%spadding:11px 0;font-size:15px;line-height:1.5;color:%s">%s</td></tr>'
+                % (borde, e['gris'], k, borde, e['tinta'], v))
+
     bloques = []
     if prueba:
-        bloques.append('<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:0 0 16px;'
-                       'border:1px dashed #98a2b3;border-radius:10px"><tr><td style="padding:10px 14px;font-size:13px;'
-                       'color:#475467">🧪 <b>Correo de prueba.</b> Los datos son de ejemplo: no pasó nada en el servidor.'
-                       '</td></tr></table>')
+        bloques.append('<p style="margin:0 0 22px;padding:10px 0;border-top:1px dashed %s;border-bottom:1px dashed %s;'
+                       'font-size:14px;color:%s"><b style="color:%s">Correo de prueba.</b> Los datos son de ejemplo: '
+                       'no pasó nada en el servidor.</p>' % (e['gris'], e['gris'], e['gris'], e['tinta']))
     for t, el in avisos:
         enc, expl, g = MOTIVOS[t]
         h = ''
         if not un_acceso:
-            h += ('<p style="margin:0 0 4px;font-size:16px;font-weight:700;color:%s">%s&nbsp; %s</p>'
-                  '<p style="margin:0 0 12px;font-size:14px;color:#475467">%s</p>'
-                  % ('#b42318' if g else '#b54708', ICONOS[t], esc(enc), esc(expl)))
+            h += ('<p style="margin:0 0 4px;font-family:%s;font-size:18px;font-weight:%s;letter-spacing:%s;color:%s">%s</p>'
+                  '<p style="margin:0 0 12px;font-size:14px;color:%s">%s</p>'
+                  % (e['fuente_titulo'], e['titulo_peso'], e['titulo_espaciado'], e['alerta'] if g else e['tinta'],
+                     esc(enc), e['gris'], esc(expl)))
         for x in el:
             if isinstance(x, dict):
-                cuenta = '<b>%s</b>' % esc(x['usuario'])
+                cuenta = '%s' % esc(x['usuario'])
                 if x['usuario'] == 'root':
-                    cuenta += ' &nbsp;' + gris % 'control total del servidor'
-                desde = ('<span style="font-family:Menlo,Consolas,monospace;font-size:14px;background:#f2f4f7;'
-                         'padding:2px 7px;border-radius:5px">%s</span>&nbsp; %s<br>'
-                         '<a href="https://ipinfo.io/%s" style="color:#1570ef;text-decoration:none;font-size:13px;'
-                         'font-weight:600">Ver de quién es esta IP &rarr;</a>'
-                         % (esc(x['ip']), esc(lugar_de(x)), esc(x['ip'])))
-                filas = ''.join('<tr>%s%s</tr>' % (etiqueta_fila % k, valor_fila % v) for k, v in (
-                    ('QUIÉN', '<b>%s</b>' % esc(x['quien'])),
-                    ('CUENTA', cuenta),
-                    ('CÓMO', 'con %s' % esc(x['metodo'])),
-                    ('DESDE', desde),
-                    ('CUÁNDO', '%s<br>%s' % (esc(fecha_humana(x['fecha'])), gris % esc(zona_servidor()))),
-                ))
-                h += ('<table role="presentation" cellpadding="0" cellspacing="0" width="100%%" style="margin:0 0 14px;'
-                      'background:#f9fafb;border:1px solid #eaecf0;border-radius:10px"><tr><td style="padding:12px 18px">'
-                      '<table role="presentation" cellpadding="0" cellspacing="0" width="100%%">%s</table>'
-                      '</td></tr></table>' % filas)
+                    cuenta += ' &nbsp;' + gris % '· control total del servidor'
+                desde = ('<span style="%s">%s</span> &nbsp;%s<br><a href="https://ipinfo.io/%s" style="color:%s;'
+                         'text-decoration:none;font-size:13px">Ver de quién es esta IP &rarr;</a>'
+                         % (mono, esc(x['ip']), gris % ('· ' + esc(lugar_de(x))), esc(x['ip']), e['acento']))
+                filas = (fila('Quién', '<b>%s</b>' % esc(x['quien'])) + fila('Cuenta', cuenta) +
+                         fila('Cómo', 'con %s' % esc(x['metodo'])) + fila('Desde', desde) +
+                         fila('Cuándo', '%s<br>%s' % (esc(fecha_humana(x['fecha'])),
+                                                      '<span style="font-size:13px;color:%s">%s</span>'
+                                                      % (e['gris'], esc(zona_servidor()))), ultima=True))
+                h += ('<table role="presentation" cellpadding="0" cellspacing="0" width="100%%" '
+                      'style="margin:0 0 18px">%s</table>' % filas)
             else:
-                h += ('<p style="margin:0 0 8px;padding:9px 12px;background:#f9fafb;border:1px solid #eaecf0;'
-                      'border-radius:8px;font-size:13px;line-height:1.5;font-family:Menlo,Consolas,monospace;'
-                      'color:#101828">%s</p>' % esc(x))
+                h += ('<p style="margin:0 0 6px;padding:8px 0;border-top:1px solid %s;%s;font-size:13px;line-height:1.5;'
+                      'color:%s">%s</p>' % (e['linea'], mono, e['tinta'], esc(x)))
         bloques.append(h)
 
-    icono = ICONOS[tipos[0]] if len(tipos) == 1 else ('🚨' if grave else '🔐')
+    # Logotipo en texto (las imágenes remotas vienen bloqueadas en casi todos los correos)
+    if e['marca']:
+        fuerte, _, ligera = e['marca'].partition('|')
+        marca = ('<span style="color:%s;font-weight:700">%s</span>&nbsp;' % (e['acento'], esc(e['signo']))
+                 if e['signo'] else '')
+        marca += '<b style="font-weight:700">%s</b><span style="font-weight:400">%s</span>' % (esc(fuerte), esc(ligera))
+    else:
+        marca = '<b>%s</b>' % esc(nombre_srv)
+
     html = PLANTILLA_HTML.format(
-        color='#d92d20' if grave else '#dc6803', fondo='#fef3f2' if grave else '#fffaeb',
-        etiqueta='URGENTE · REVÍSALO YA' if grave else 'PARA REVISAR',
-        titulo=esc(icono + ' ' + titulo).replace(icono, icono + '&nbsp;', 1), subtitulo=esc(subtitulo),
-        preencabezado=esc(pre), srv=esc(nombre_srv.upper()), srv_full=esc(servidor),
-        ruta=esc(os.path.abspath(__file__)),
-        bloques=''.join(bloques))
+        color_estado=e['alerta'] if grave else e['acento'],
+        etiqueta=('Urgente &middot; revísalo ya' if grave else 'Para revisar'),
+        titulo=esc(titulo), titulo_txt=esc(titulo), subtitulo=esc(subtitulo), preencabezado=esc(pre),
+        marca=marca, srv=esc(nombre_srv), srv_full=esc(servidor), ruta=esc(os.path.abspath(__file__)),
+        fuente_link=('<link href="%s" rel="stylesheet">' % esc(e['fuente_url'])) if e['fuente_url'] else '',
+        bloques=''.join(bloques), **{k: e[k] for k in ('papel', 'tinta', 'gris', 'linea', 'alerta', 'fuente_texto',
+                                                       'fuente_titulo', 'titulo_peso', 'titulo_espaciado')})
     return asunto, texto, html, grave
 
 
@@ -532,7 +548,8 @@ def correo_de_prueba(cfg, simular=False):
     ejemplo = {'fecha': ahora, 'usuario': 'root', 'ip': '203.0.113.7', 'metodo': 'llave',
                'quien': 'Ejemplo (llave de prueba)', 'pais': 'Mexico', 'red': 'Proveedor de ejemplo',
                'tipo': 'conexion_nueva'}
-    asunto, texto, html, _ = armar_correo([('conexion_nueva', [ejemplo])], os.uname()[1], prueba=True)
+    asunto, texto, html, _ = armar_correo([('conexion_nueva', [ejemplo])], os.uname()[1], prueba=True,
+                                          estilo=cfg.get('estilo'))
     enviar(cfg, asunto, texto, html, simular)
     log('PRUEBA: correo de ejemplo a %s' % cfg['correo'])
 
@@ -644,7 +661,7 @@ def main():
 
     if avisos:
         servidor = os.uname()[1]
-        asunto, texto, html, grave = armar_correo(avisos, servidor)
+        asunto, texto, html, grave = armar_correo(avisos, servidor, estilo=cfg.get('estilo'))
         enviar(cfg, asunto, texto, html, simular)
         titulo = ('🚨 ' if grave else '') + ('ACCESO INDEBIDO? ' if grave else '') + 'SSH servidor ' + servidor.split('.')[0]
         avisar_celular(cfg, titulo, cortos, simular)
