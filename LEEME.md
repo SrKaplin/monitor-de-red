@@ -72,14 +72,18 @@ Cada usuario carga los suyos con **+ Agregar servidor**: host, usuario, puerto y
   edita cada servidor para indicar su propia llave. Sus servidores viven en `app/data/servidores.json`
   (permisos 600), separados por usuario.
 
-### Dominios bloqueados por spam (servidores con cPanel/WHM)
-En el detalle del servidor, **Correo: dominios bloqueados por spam** maneja la lista de WHM «Filter Incoming Emails by Domain»
+### Spam bloqueado y filtrado (servidores con cPanel/WHM)
+En el detalle del servidor, **Correo: spam bloqueado y filtrado** maneja la lista de WHM «Filter Incoming Emails by Domain»
 (`/etc/blocked_incoming_email_domains`): el servidor rechaza los correos cuyo remitente es de esos dominios.
 
 - **+ Agregar dominios**: pega el encabezado completo de un correo de spam (Mail → Visualización → Mensaje → Todos los
   encabezados) y la app saca From, Return-Path, SPF y DKIM; o pega una lista, un dominio por línea.
 - Lo que agregas queda **pendiente** (en ámbar) hasta que pulsas **Subir al servidor** y confirmas. **Descartar** regresa
   la lista a lo que tiene el servidor.
+- **`*.dominio`** bloquea también los subdominios (`cursos.dominio`, `eventos.dominio`…). Exim compara el dominio exacto:
+  `dominio` solo NO los cubre, y mucho spam llega de subdominios.
+- Si la lista cambia en el servidor por fuera de la app (WHM, otra Mac), la app adopta esos cambios al leerla, para que
+  «Subir» no los deshaga.
 - No deja bloquear proveedores masivos (Gmail, Hotmail, Outlook, Yahoo, iCloud…) ni tus dominios de la pestaña Dominios.
 - Es **lo único** de Servidores que cambia algo en el servidor. Con un usuario que no es root hace falta esta regla de sudo
   (la app la muestra con el usuario correcto):
@@ -89,6 +93,20 @@ En el detalle del servidor, **Correo: dominios bloqueados por spam** maneja la l
       /usr/local/cpanel/bin/whmapi1 --output=json unblock_incoming_email_from_domain *
   ```
 - Lista y bitácora en `app/data/spam.json`.
+
+**Lo que filtra cada capa (sólo lectura, opcional).** Debajo de la lista, la app muestra los últimos 30 días de:
+1. **WHM** (la lista de arriba): intentos rechazados por entrada y si alguno «se coló» después del último cambio.
+2. **Lista negra de SpamAssassin** de la cuenta (`blacklist_from` en `~/.spamassassin/user_prefs`): correos por patrón
+   y remitentes; esos entran y van a la carpeta Spam. Botón **Pasar a capa 1** para los patrones de dominio.
+3. **Filtros de correo por dominio** (`/etc/vfilters`): cada regla, en cuántos dominios está y cuántos correos coinciden (aprox.).
+
+El registro de Exim sólo lo lee root, así que esto lo calcula `servidor/resumen-spam.py` (Python 3.6+, sin dependencias,
+**sólo lee**) cada hora y deja `~<usuario>/.monitor-spam/resumen.json` (600) para la cuenta de la app:
+```
+install -m 700 resumen-spam.py /usr/local/sbin/resumen-spam.py
+echo '17 * * * * root /usr/local/sbin/resumen-spam.py --usuario TU_USUARIO >/dev/null 2>&1' > /etc/cron.d/resumen-spam
+/usr/local/sbin/resumen-spam.py --usuario TU_USUARIO        # primera corrida
+```
 
 ## Pestaña Dispositivos
 - **En tu red**: cada 10 min (y al cambiar de red) barre la subred, lee la tabla ARP, pregunta nombres por
@@ -173,7 +191,8 @@ Monitor de Red/
 ├─ Monitor de Red.app        ← app nativa (se genera con construir-app.command)
 ├─ construir-app.command     ← compila la app (Swift + WebKit)
 ├─ macos/                    ← main.swift, Info.plist, icono.swift (dibuja el ícono)
-├─ servidor/                 ← vigilar-ssh.py: vigilante de accesos SSH que se instala en el servidor (opcional)
+├─ servidor/                 ← se instalan en el servidor (opcionales): vigilar-ssh.py (accesos SSH) y
+│                               resumen-spam.py (lo que filtra el correo)
 └─ app/
    ├─ server.py              ← motor de mediciones de red + servidor local (Python, sin dependencias)
    ├─ servidores.py          ← pestaña Servidores (SSH de sólo lectura)

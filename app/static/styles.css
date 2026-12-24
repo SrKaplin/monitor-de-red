@@ -582,6 +582,11 @@ button.ver:hover { color: var(--acento); }
 .spam-chip.nuevo { border-color: #F5A524; color: #F5A524; }
 .spam-chip button { background: none; border: 0; color: var(--txt3); cursor: pointer; font-size: 14px; line-height: 1; padding: 0 0 0 2px; }
 .spam-chip button:hover { color: var(--n3); }
+.spam-nota { margin-top: 6px; font-size: 12px; }
+.spam-capa { margin: 14px 0 4px; font-size: 13px; }
+.spam-tabla td { font-size: 12.5px; }
+.spam-rem { color: var(--txt2); }
+.spam-cond { font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; word-break: break-word; }
 .spam-bit { margin-top: 12px; font-size: 12.5px; }
 .spam-bit summary { cursor: pointer; color: var(--txt2); }
 .spam-bit ul { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; }

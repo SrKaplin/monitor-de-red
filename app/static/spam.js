@@ -46,7 +46,60 @@ const Spam = (() => {
         <button type="button" class="btn chico" data-sacc="agregar">+ Agregar dominios</button></div>
       ${err}${barra}${quitados}
       <div class="chips spam-chips">${chips}</div>
-      ${regla}${bit}`;
+      <div class="dim spam-nota">«*.dominio» bloquea también sus subdominios (cursos.dominio, eventos.dominio…).</div>
+      ${regla}${capas()}${bit}`;
+  }
+
+  const MES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+  const dia = s => s ? `${+s.slice(8, 10)}-${MES[+s.slice(5, 7) - 1]}` : "—";
+  // deliver "\"cuenta+spam\"" → «→ carpeta Spam»; lo que no se reconoce se muestra tal cual
+  const CARPETA = { spam: "carpeta Spam", trash: "Papelera", junk: "carpeta Junk", inbox: "Bandeja de entrada" };
+  const destino = s => {
+    const fuera = [...new Set(String(s || "").split(" · ").map(p => {
+      if (/^\s*save\s+"?\/dev\/null/i.test(p) || /^\s*seen finish/i.test(p)) return "se descarta";
+      const m = p.match(/deliver\s+"(?:\\")?[^"+\\]*\+([^"\\]+)/i);
+      return m ? "→ " + (CARPETA[m[1].toLowerCase()] || "carpeta " + m[1]) : p;
+    }))];
+    return fuera.join(" · ");
+  };
+  const remit = x => (x.remitentes || []).map(([d, n]) => `${esc(d)} <span class="dim">(${n})</span>`).join(", ");
+
+  // Lo que filtra cada capa (sólo lectura), con el resumen que deja el servidor cada hora.
+  function capas() {
+    if (v.remota === null || v.remota === undefined) return "";
+    const r = v.resumen;
+    if (!r) return `<div class="det-sub">Lo que filtra el servidor</div>
+      <div class="spam-quitar">Para ver cuántos correos filtra cada capa, instala en el servidor el resumen (corre como root cada hora y sólo lee el registro de correo):</div>
+      <pre class="pre sudo">${esc(v.instalar_resumen || "")}</pre>`;
+    const c1 = r.capa1 || [];
+    const t1 = c1.length ? `<table class="tabla spam-tabla"><thead><tr><th>Entrada</th><th>Rechazados</th><th>Último</th><th title="Correos de esa entrada que entraron después del último cambio de la lista: debería ser 0">Se colaron</th></tr></thead><tbody>
+      ${c1.map(x => `<tr><td><b>${esc(x.entrada)}</b></td><td>${x.correos}</td><td>${dia(x.ultimo)}</td><td class="${x.entraron ? "malo" : "dim"}">${x.entraron}</td></tr>`).join("")}</tbody></table>` : `<div class="dim">Sin entradas.</div>`;
+    let t2 = `<div class="dim">No encontré la lista de SpamAssassin de la cuenta.</div>`;
+    if (r.capa2) {
+      const act = r.capa2.filter(x => x.correos).sort((a, b) => b.correos - a.correos);
+      const quietos = r.capa2.filter(x => !x.correos);
+      t2 = (act.length ? `<table class="tabla spam-tabla"><thead><tr><th>Patrón</th><th>Correos</th><th>Último</th><th>Remitentes</th><th></th></tr></thead><tbody>
+        ${act.map(x => `<tr><td><b>${esc(x.entrada)}</b></td><td>${x.correos}</td><td>${dia(x.ultimo)}</td><td class="spam-rem">${remit(x)}</td>
+          <td>${x.en_capa1 ? `<span class="dim">ya en capa 1</span>` : x.a_capa1 ? `<button type="button" class="btn sutil chico" data-capa1="${esc(x.a_capa1)}" title="Agregar ${esc(x.a_capa1)} a la lista de WHM (falta «Subir al servidor»)">Pasar a capa 1</button>` : ""}</td></tr>`).join("")}</tbody></table>` : "")
+        + (quietos.length ? `<div class="dim spam-nota">Sin correos en ${r.dias} días (${quietos.length}): ${quietos.map(x => esc(x.entrada)).join(", ")}</div>` : "");
+    }
+    const c3 = r.capa3 || [];
+    const t3 = c3.length ? `<table class="tabla spam-tabla"><thead><tr><th>Regla</th><th>Condición</th><th>Acción</th><th>Dominios</th><th title="Aproximado: se compara con el remitente del sobre y el asunto del registro">Coinciden</th></tr></thead><tbody>
+      ${c3.map(x => `<tr><td><b>${esc(x.nombre || "—")}</b></td><td class="spam-cond">${esc(x.condicion)}</td><td class="dim" title="${esc(x.accion)}">${esc(destino(x.accion))}</td><td>${x.dominios}</td><td>${x.correos === null ? `<span class="dim">no se mide</span>` : `${x.correos}${x.ultimo ? ` <span class="dim">· ${dia(x.ultimo)}</span>` : ""}`}</td></tr>`).join("")}</tbody></table>` : `<div class="dim">Sin filtros por dominio.</div>`;
+    return `<div class="det-sub">Lo que filtra el servidor · últimos ${r.dias} días</div>
+      <div class="dim spam-nota">${r.llegadas} correos recibidos desde ${dia(r.desde)} · resumen del servidor ${hace(r.generado)}</div>
+      <div class="spam-capa"><b>1 · WHM: se rechazan en la puerta</b> <span class="dim">(la lista de arriba; el remitente recibe un rebote)</span></div>${t1}
+      <div class="spam-capa"><b>2 · Lista negra de SpamAssassin</b> <span class="dim">(entran y van a la carpeta Spam: se pueden rescatar)</span></div>${t2}
+      <div class="spam-capa"><b>3 · Filtros de correo por dominio</b> <span class="dim">(cPanel › Filtros globales; mueven el correo a otra carpeta)</span></div>${t3}`;
+  }
+
+  async function aCapa1(d) {
+    try {
+      v = await api("/api/spam/editar", { id: sid, agregar: [d] });
+      pintar();
+      if (v.rechazados.length) toast(`No agregué ${d}: ${v.rechazados[0].motivo}`, "aviso", 7000);
+      else toast(`${d} agregado a la lista. Falta «Subir al servidor».`, "ok", 6000);
+    } catch (e) { toast(e.message, "error"); }
   }
 
   async function accion(a) {
@@ -112,7 +165,9 @@ const Spam = (() => {
       const b = e.target.closest("[data-sacc]");
       if (b) { accion(b.dataset.sacc); return; }
       const q = e.target.closest("[data-quitar]");
-      if (q) quitar(q.dataset.quitar);
+      if (q) { quitar(q.dataset.quitar); return; }
+      const c = e.target.closest("[data-capa1]");
+      if (c) aCapa1(c.dataset.capa1);
     });
     $("#btnSpamAnalizar").onclick = analizar;
     $("#btnSpamAgregar").onclick = agregar;

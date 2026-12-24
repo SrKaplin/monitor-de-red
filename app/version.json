@@ -1,6 +1,16 @@
 {
-  "version": "1.9.1",
+  "version": "1.9.2",
   "novedades": [
+    {
+      "version": "1.9.2",
+      "fecha": "2026-12-24",
+      "cambios": [
+        "Servidores › Correo: debajo de los dominios bloqueados se ve lo que filtra cada capa en los últimos 30 días: rechazos de WHM, la lista negra de SpamAssassin (correos y remitentes por patrón) y los filtros de correo por dominio. Requiere instalar en el servidor servidor/resumen-spam.py (ver LEEME).",
+        "Botón «Pasar a capa 1» para mover un dominio insistente de la lista de SpamAssassin a la de WHM.",
+        "«*.dominio» bloquea también los subdominios: antes la app le quitaba el «*.» y no se podía agregar ni quitar.",
+        "Si la lista de WHM cambia por fuera de la app, la app adopta esos cambios en vez de proponer deshacerlos."
+      ]
+    },
     {
       "version": "1.9.1",
       "fecha": "2026-12-24",

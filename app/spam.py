@@ -10,6 +10,12 @@ limitada a esos tres comandos (la app la muestra).
 
 Lista deseada (la que editas aquí) vs. lista del servidor: subir = agregar lo que falta y quitar lo que sobra.
 Datos en app/data/spam.json (por servidor) con bitácora de cada cambio.
+
+Además muestra (sólo lectura) lo que filtra cada capa del correo, con el resumen que deja en
+~/.monitor-spam/resumen.json el script de root servidor/resumen-spam.py (cron cada hora):
+WHM (rechazos), lista negra de SpamAssassin y filtros de correo por dominio.
+
+«*.dominio» bloquea los subdominios (Exim usa wildlsearch: el dominio solo NO los cubre).
 """
 import json
 import os
@@ -22,6 +28,7 @@ DATA = RUTA = None
 servidores = None
 log = print
 LOCK = threading.Lock()
+LEYENDO = set()   # servidores cuyo resumen se está leyendo en segundo plano
 EST = {}          # sid → {"local": [...], "remota": [...] | None, "ts", "error", "bitacora": [...]}
 
 WHM = "/usr/local/cpanel/bin/whmapi1"
@@ -82,8 +89,8 @@ def propios():
 def normalizar(d):
     d = str(d or "").strip().lower()
     d = d.split("@")[-1].strip("<>()[]\"' .;,")
-    if d.startswith("*."):
-        d = d[2:]
+    if d.startswith("*."):                 # comodín: bloquea los subdominios
+        return "*." + d[2:].lstrip("*.")
     if d.startswith("www."):
         d = d[4:]
     return d
@@ -92,14 +99,15 @@ def normalizar(d):
 def validar(d):
     """Devuelve (dominio, motivo_de_rechazo)."""
     d = normalizar(d)
-    if not d:
+    base = d[2:] if d.startswith("*.") else d
+    if not base:
         return d, "vacío"
-    if not RE_DOM.match(d):
+    if not RE_DOM.match(base):
         return d, "no parece un dominio"
-    if d in PROTEGIDOS or any(d.endswith("." + p) for p in PROTEGIDOS):
+    if base in PROTEGIDOS or any(base.endswith("." + p) for p in PROTEGIDOS):
         return d, "es un proveedor de correo masivo: bloquearía a clientes reales"
     mios = propios()
-    if d in mios or any(d.endswith("." + m) for m in mios):
+    if base in mios or any(base.endswith("." + m) for m in mios):
         return d, "es uno de tus dominios"
     return d, None
 
@@ -148,8 +156,17 @@ def leer_remota(sid):
     try:
         data = whm(srv, "list_blocked_incoming_email_domains")
         lst = sorted({normalizar(x.get("domain") if isinstance(x, dict) else x) for x in data.get("domains") or []} - {""})
+        try:
+            leer_resumen(srv, e)
+        except Exception as x:              # el resumen es opcional: no estorba a la lista
+            log(f"spam: resumen de {sid}: {x}")
         with LOCK:
             primera = e["remota"] is None
+            if not primera:
+                # Lo que cambió en el servidor por fuera de la app (WHM, otra Mac, a mano) se adopta en la
+                # lista deseada; si no, «Subir» desharía esos cambios.
+                antes, ahora = {normalizar(x) for x in e["remota"]}, set(lst)
+                e["local"] = sorted((set(e["local"]) | (ahora - antes)) - (antes - ahora))
             e.update(remota=lst, ts=time.time(), error=None, sin_permiso=False)
             if primera and not e["local"]:
                 e["local"] = list(lst)          # la primera vez, la lista deseada = la del servidor
@@ -165,6 +182,68 @@ def leer_remota(sid):
             e.update(error=str(x), ts=time.time())
             guardar()
         raise
+
+
+RESUMEN = "~/.monitor-spam/resumen.json"
+
+
+def leer_resumen(srv, e):
+    rc, out, err = servidores.ssh(srv, f'cat {RESUMEN} 2>/dev/null || echo "@@SIN_RESUMEN"\n', timeout=40)
+    if "@@SIN_RESUMEN" in out:
+        r = None
+    else:
+        m = re.search(r"\{.*\}", out, re.S)
+        r = json.loads(m.group(0)) if m else None
+    with LOCK:
+        e["resumen"], e["resumen_leido"] = r, time.time()
+
+
+def refrescar_resumen(sid):
+    """Al abrir el detalle: si el resumen tiene más de una hora, se vuelve a leer en segundo plano."""
+    e, srv = est(sid), srv_de(sid)
+    if not srv or e.get("remota") is None or time.time() - (e.get("resumen_leido") or 0) < 3600 or sid in LEYENDO:
+        return
+    LEYENDO.add(sid)
+
+    def tarea():
+        try:
+            leer_resumen(srv, e)
+            with LOCK:
+                guardar()
+        except Exception as x:
+            log(f"spam: resumen de {sid}: {x}")
+        finally:
+            LEYENDO.discard(sid)
+    threading.Thread(target=tarea, daemon=True).start()
+
+
+def a_capa1(patron):
+    """Patrón de SpamAssassin («*@dominio», «*@*.dominio») → entrada para WHM, o None si no se puede."""
+    p = str(patron or "").lower()
+    if not p.startswith("*@") or "?" in p or "*" in p[2:].lstrip("*."):
+        return None
+    d, motivo = validar(p[2:])
+    return None if motivo else d
+
+
+def resumen_vista(e):
+    r = e.get("resumen")
+    if not r:
+        return None
+    loc = set(e.get("local") or [])
+    capa2 = []
+    for x in r.get("capa2") or []:
+        d = a_capa1(x.get("entrada"))
+        capa2.append({**x, "a_capa1": d, "en_capa1": bool(d and d in loc)})
+    return {**r, "capa2": None if r.get("capa2") is None else capa2}
+
+
+def instalar_resumen(usuario):
+    u = usuario if usuario and usuario != "root" else "TU_USUARIO"
+    return ("# En el servidor, como root: copia servidor/resumen-spam.py (del repo del Monitor de Red) a\n"
+            "#   /usr/local/sbin/resumen-spam.py  (chmod 700) y crea el cron. Sólo lee; no cambia nada.\n"
+            f"echo '17 * * * * root /usr/local/sbin/resumen-spam.py --usuario {u} >/dev/null 2>&1' > /etc/cron.d/resumen-spam\n"
+            f"/usr/local/sbin/resumen-spam.py --usuario {u}\n")
 
 
 def pendientes(e):
@@ -248,12 +327,16 @@ def vista(sid):
     e = est(sid)
     return {"local": sorted(e["local"]), "remota": e.get("remota"), "ts": e.get("ts"), "error": e.get("error"),
             "sin_permiso": e.get("sin_permiso"), "pendientes": pendientes(e), "bitacora": e["bitacora"][-30:][::-1],
-            "regla": regla_sudo(srv.get("usuario")), "usuario": srv.get("usuario")}
+            "regla": regla_sudo(srv.get("usuario")), "usuario": srv.get("usuario"),
+            "resumen": resumen_vista(e), "resumen_leido": e.get("resumen_leido"),
+            "instalar_resumen": instalar_resumen(srv.get("usuario"))}
 
 
 def api_get(ruta, q):
     if ruta == "/api/spam":
-        v = vista((q.get("id") or [""])[0])
+        sid = (q.get("id") or [""])[0]
+        refrescar_resumen(sid)
+        v = vista(sid)
         return (200, v) if v else (404, {"error": "no existe"})
     return None
 
