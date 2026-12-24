@@ -171,8 +171,14 @@ const Srv = (() => {
   function cajaMantenimiento(sn, d) {
     const serv = sn.servicios === null || sn.servicios === undefined ? '<div class="vacio">No pude leer los servicios (¿el servidor usa systemd?).</div>' :
       `<div class="chips">${sn.servicios.map(x => `<span class="chip ${x.activo ? "ok" : "malo"}" title="${esc(x.unidad)} · ${esc(x.estado)}">${x.activo ? "✓" : "✕"} ${esc(x.nombre)}</span>`).join("")}</div>`;
-    const fall = (sn.servicios_fallidos || []).length ? `<div class="det-sub">Otros servicios con falla</div><div class="chips">${sn.servicios_fallidos.map(f =>
-      `<span class="chip reg" title="${f.arranque === "enabled" ? "Debería arrancar con el servidor" : "No arranca solo; probablemente no se usa"}">${esc(f.unidad)}${f.arranque === "enabled" ? "" : " · deshabilitado"}</span>`).join("")}</div>` : "";
+    // Un servicio deshabilitado (o enmascarado) que sale «failed» está apagado a propósito: no es una falla.
+    const apagado = f => f.arranque === "disabled" || f.arranque === "masked";
+    const rotos = (sn.servicios_fallidos || []).filter(f => !apagado(f));
+    const apagados = (sn.servicios_fallidos || []).filter(apagado);
+    const fall = (rotos.length ? `<div class="det-sub">Otros servicios con falla</div><div class="chips">${rotos.map(f =>
+      `<span class="chip reg" title="${f.arranque === "enabled" ? "Debería arrancar con el servidor y no está corriendo" : "Falló y no sé si debería arrancar solo"}">${esc(f.unidad)}</span>`).join("")}</div>` : "")
+      + (apagados.length ? `<div class="det-sub">Apagados a propósito</div><div class="chips">${apagados.map(f =>
+      `<span class="chip" title="Está ${f.arranque === "masked" ? "enmascarado" : "deshabilitado"}: no arranca solo. Algo intentó levantarlo y se cerró; no es una falla">${esc(f.unidad)} · apagado, no se usa</span>`).join("")}</div>` : "");
     const up = sn.actualizaciones, so = d.soporte, rs = sn.respaldos;
     const fila = (n, txt) => `<div><span class="bol" style="--nc:${n === null ? "var(--txt2)" : ncol(n)}"></span> ${txt}</div>`;
     const items = [];

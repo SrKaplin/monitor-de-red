@@ -1,6 +1,14 @@
 {
-  "version": "1.8.1",
+  "version": "1.8.2",
   "novedades": [
+    {
+      "version": "1.8.2",
+      "fecha": "2026-12-24",
+      "cambios": [
+        "Servidores → Servicios y mantenimiento: los servicios deshabilitados a propósito que el sistema marca como «failed» (por ejemplo, el greylisting de cPanel apagado) ya no salen en ámbar entre las fallas: aparecen en gris en «Apagados a propósito».",
+        "«Otros servicios con falla» queda sólo para lo que debería estar corriendo y no lo está."
+      ]
+    },
     {
       "version": "1.8.1",
       "fecha": "2026-12-23",
