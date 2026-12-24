@@ -325,6 +325,26 @@
   </section>
 </main>
 
+<!-- Agregar dominios de spam (pestaña Servidores) -->
+<dialog id="dlgSpam" class="dlg">
+  <form method="dialog" class="dlg-in">
+    <div class="dlg-head"><h3>Agregar dominios de spam</h3><button class="x" value="cancel" aria-label="Cerrar">×</button></div>
+    <div class="dlg-body">
+      <p class="sub">Pega el <b>encabezado completo</b> de un correo de spam (en Mail: Visualización → Mensaje → Todos los encabezados) y saco los dominios del remitente. También puedes pegar una lista, un dominio por línea.</p>
+      <textarea id="spamTexto" rows="9" spellcheck="false" placeholder="From: &quot;Ofertas&quot; &lt;ventas@dominio-spam.com&gt;&#10;Return-Path: …&#10;&#10;o una lista:&#10;dominio-spam.com&#10;otro-spam.net"></textarea>
+      <div id="spamIp" class="dim"></div>
+      <div id="spamCands" class="spam-cands"></div>
+      <small class="dim">No se pueden bloquear Gmail, Hotmail, Outlook, Yahoo, iCloud ni tus propios dominios: dejarías fuera a clientes reales.</small>
+    </div>
+    <div class="dlg-pie">
+      <button type="button" class="btn sutil" id="btnSpamAnalizar">Analizar</button>
+      <div class="spacer"></div>
+      <button class="btn sutil" value="cancel">Cancelar</button>
+      <button type="button" class="btn primario" id="btnSpamAgregar" disabled>Agregar a la lista</button>
+    </div>
+  </form>
+</dialog>
+
 <!-- Editor de servidor -->
 <dialog id="dlgSrv" class="dlg ancho">
   <form method="dialog" class="dlg-in" id="frmSrv">
@@ -426,5 +446,6 @@
 <script src="servidores.js"></script>
 <script src="dispositivos.js"></script>
 <script src="dominios.js"></script>
+<script src="spam.js"></script>
 </body>
 </html>

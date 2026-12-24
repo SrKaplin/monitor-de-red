@@ -72,6 +72,24 @@ Cada usuario carga los suyos con **+ Agregar servidor**: host, usuario, puerto y
   edita cada servidor para indicar su propia llave. Sus servidores viven en `app/data/servidores.json`
   (permisos 600), separados por usuario.
 
+### Dominios bloqueados por spam (servidores con cPanel/WHM)
+En el detalle del servidor, **Correo: dominios bloqueados por spam** maneja la lista de WHM «Filter Incoming Emails by Domain»
+(`/etc/blocked_incoming_email_domains`): el servidor rechaza los correos cuyo remitente es de esos dominios.
+
+- **+ Agregar dominios**: pega el encabezado completo de un correo de spam (Mail → Visualización → Mensaje → Todos los
+  encabezados) y la app saca From, Return-Path, SPF y DKIM; o pega una lista, un dominio por línea.
+- Lo que agregas queda **pendiente** (en ámbar) hasta que pulsas **Subir al servidor** y confirmas. **Descartar** regresa
+  la lista a lo que tiene el servidor.
+- No deja bloquear proveedores masivos (Gmail, Hotmail, Outlook, Yahoo, iCloud…) ni tus dominios de la pestaña Dominios.
+- Es **lo único** de Servidores que cambia algo en el servidor. Con un usuario que no es root hace falta esta regla de sudo
+  (la app la muestra con el usuario correcto):
+  ```
+  usuario ALL=(root) NOPASSWD: /usr/local/cpanel/bin/whmapi1 --output=json list_blocked_incoming_email_domains, \
+      /usr/local/cpanel/bin/whmapi1 --output=json block_incoming_email_from_domain *, \
+      /usr/local/cpanel/bin/whmapi1 --output=json unblock_incoming_email_from_domain *
+  ```
+- Lista y bitácora en `app/data/spam.json`.
+
 ## Pestaña Dispositivos
 - **En tu red**: cada 10 min (y al cambiar de red) barre la subred, lee la tabla ARP, pregunta nombres por
   Bonjour y DNS inverso, y saca el fabricante por la MAC (base de Wireshark, se baja sola). Reconoce

@@ -570,3 +570,22 @@ button.ver:hover { color: var(--acento); }
 /* Accesos SSH del vigilante (1.7.0) */
 .tabla td.malo { color: #ffb4b4; font-weight: 700; }
 .tabla tr.marcada td { background: color-mix(in srgb, var(--n2) 10%, transparent); }
+
+/* ── Spam: dominios bloqueados ───────────────── */
+.spam-top, .spam-pend { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.spam-pend { margin-top: 10px; background: #2a2010; border: 1px solid #5a4318; border-radius: 10px; padding: 8px 10px; color: #f6d9a3; }
+.spam-quitar { margin-top: 8px; color: var(--txt2); font-size: 12.5px; }
+.spam-err { margin-top: 10px; background: #2a1414; border: 1px solid #5a2424; color: #ffb4b4; border-radius: 10px; padding: 8px 10px; font-size: 13px; }
+.spam-errtxt { color: #ff8a80; }
+.spam-chips { margin-top: 12px; }
+.spam-chip { display: inline-flex; align-items: center; gap: 4px; }
+.spam-chip.nuevo { border-color: #F5A524; color: #F5A524; }
+.spam-chip button { background: none; border: 0; color: var(--txt3); cursor: pointer; font-size: 14px; line-height: 1; padding: 0 0 0 2px; }
+.spam-chip button:hover { color: var(--n3); }
+.spam-bit { margin-top: 12px; font-size: 12.5px; }
+.spam-bit summary { cursor: pointer; color: var(--txt2); }
+.spam-bit ul { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; }
+#spamTexto { width: 100%; background: var(--bg2); border: 1px solid var(--line2); border-radius: 10px; padding: 10px 12px; font: 12px/1.45 ui-monospace, Menlo, monospace; color: var(--txt); resize: vertical; }
+.spam-cands { display: flex; flex-direction: column; gap: 6px; }
+.spam-cand { display: flex; align-items: center; gap: 8px; padding: 7px 10px; background: var(--bg2); border-radius: 8px; }
+.spam-cand.no { opacity: .7; }

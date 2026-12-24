@@ -1,6 +1,16 @@
 {
-  "version": "1.8.3",
+  "version": "1.9.0",
   "novedades": [
+    {
+      "version": "1.9.0",
+      "fecha": "2026-12-24",
+      "cambios": [
+        "Servidores → Correo: dominios bloqueados por spam (servidores con cPanel/WHM). Pega el encabezado de un correo de spam y la app saca los dominios del remitente; revisas los cambios y los subes al servidor con un clic.",
+        "Usa el filtro de WHM «Filter Incoming Emails by Domain»: el servidor rechaza los correos de esos remitentes antes que cualquier otro filtro.",
+        "Protecciones: no deja bloquear Gmail, Hotmail, Outlook, Yahoo, iCloud ni tus propios dominios, y guarda una bitácora de cada cambio.",
+        "Es lo único de la pestaña Servidores que cambia algo en el servidor, y sólo cuando tú lo subes. Con un usuario que no es root, la app te da la regla de sudo exacta (sólo listar, bloquear y desbloquear)."
+      ]
+    },
     {
       "version": "1.8.3",
       "fecha": "2026-12-24",

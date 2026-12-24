@@ -32,6 +32,7 @@ import dispositivos    # noqa: E402  pestaña Dispositivos
 import routers         # noqa: E402  lista de clientes del router (ASUS)
 import actualizar      # noqa: E402  aviso «Hay versión nueva» + instalación desde GitHub
 import dominios        # noqa: E402  pestaña Dominios (vencimientos, SSL, sitio arriba)
+import spam            # noqa: E402  dominios bloqueados por spam (WHM, pestaña Servidores)
 
 VERSION = actualizar.VERSION          # fuente única: app/version.json
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -1623,7 +1624,7 @@ class H(BaseHTTPRequestHandler):
                 if (q.get("descargar") or ["0"])[0] == "1":
                     extra["Content-Disposition"] = 'attachment; filename="reporte-red-%s.txt"' % time.strftime("%Y%m%d-%H%M")
                 return self.enviar(200, txt, "text/plain; charset=utf-8", extra)
-            for mod in (servidores, dispositivos, routers, actualizar, dominios):
+            for mod in (servidores, dispositivos, routers, actualizar, dominios, spam):
                 r = mod.api_get(u.path, q)
                 if r is not None:
                     return self.enviar(r[0], r[1])
@@ -1701,7 +1702,7 @@ class H(BaseHTTPRequestHandler):
                 construir_objetivos()
                 RUTA.pedir(1, CONFIG["ruta_destino"])
                 return self.enviar(200, {"ok": True})
-            for mod in (servidores, dispositivos, routers, actualizar, dominios):
+            for mod in (servidores, dispositivos, routers, actualizar, dominios, spam):
                 r = mod.api_post(u.path, b)
                 if r is not None:
                     return self.enviar(r[0], r[1])
@@ -1741,6 +1742,7 @@ def main():
     servidores.iniciar(DATA, db_exec, db_all, log)
     routers.iniciar(DATA, RED, log)
     dominios.iniciar(DATA, log, avisar, servidores)
+    spam.iniciar(DATA, servidores, log)
     servidores.listas_negras.iniciar(DATA, log, avisar, servidores)
     dispositivos.iniciar(DATA, RED, ENV, db_exec, db_all, log, avisar)
     actualizar.iniciar(DATA, log, avisar, limpiar_hijos)
