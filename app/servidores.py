@@ -945,14 +945,16 @@ def evaluar(srv, snap, previo=None):
     up = snap.get("actualizaciones")
     if up and up.get("seguridad"):
         n, dias, auto = up["seguridad"], up.get("dias_espera"), up.get("auto")
+        uno = n == 1
         if not auto:
-            alerta(2, f"{n} actualizaciones de seguridad pendientes y el servidor no se actualiza solo")
+            alerta(2, f"{n} {'actualización' if uno else 'actualizaciones'} de seguridad {'pendiente' if uno else 'pendientes'} "
+                      "y el servidor no se actualiza solo")
         elif dias is not None and dias > ESPERA_AUTO_DIAS:
             # Se actualiza solo pero no las ha instalado: la actualización automática dejó de funcionar.
-            alerta(2, f"{n} parches de seguridad llevan {dias} días esperando aunque el servidor se "
+            alerta(2, f"{n} {'parche' if uno else 'parches'} de seguridad {'lleva' if uno else 'llevan'} {dias} días esperando aunque el servidor se "
                       f"actualiza solo ({auto}): revisa que la actualización automática siga corriendo")
         else:
-            alerta(1, f"{n} parches de seguridad nuevos; se instalan solos ({auto})")
+            alerta(1, f"{n} {'parche' if uno else 'parches'} de seguridad {'nuevo; se instala solo' if uno else 'nuevos; se instalan solos'} ({auto})")
     so = soporte_os(snap)
     if so and so[1] and not so[2]:
         alerta(2, f"Este sistema ya no recibe parches de seguridad (fin de soporte {so[0]})")

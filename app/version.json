@@ -1,6 +1,13 @@
 {
-  "version": "1.8.2",
+  "version": "1.8.3",
   "novedades": [
+    {
+      "version": "1.8.3",
+      "fecha": "2026-12-24",
+      "cambios": [
+        "Servidores: corregido el plural en los textos de actualizaciones. Con una sola dice «1 actualización disponible» y «1 parche de seguridad nuevo; se instala solo», en vez de «1 actualizaciones» o «1 parches»."
+      ]
+    },
     {
       "version": "1.8.2",
       "fecha": "2026-12-24",
