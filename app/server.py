@@ -1596,6 +1596,20 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def permitido(self, post):
+        """Sólo la propia app (127.0.0.1 / localhost en este puerto) puede usar la API.
+        Bloquea que una página web abierta en el navegador mande órdenes (CSRF) o lea datos (DNS rebinding)."""
+        hosts = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+        if (self.headers.get("Host") or "") not in hosts:
+            return False
+        origen = self.headers.get("Origin")
+        if origen and origen.split("://", 1)[-1] not in hosts:
+            return False
+        if post and (not (self.headers.get("Content-Type") or "").startswith("application/json")
+                     or self.headers.get("X-Monitor") != "1"):
+            return False
+        return True
+
     def cuerpo(self):
         n = int(self.headers.get("Content-Length") or 0)
         if not n:
@@ -1606,6 +1620,8 @@ class H(BaseHTTPRequestHandler):
             return {}
 
     def do_GET(self):
+        if not self.permitido(False):
+            return self.enviar(403, {"error": "origen no permitido"})
         u = urlparse(self.path)
         q = parse_qs(u.query)
         try:
@@ -1644,6 +1660,8 @@ class H(BaseHTTPRequestHandler):
                 pass
 
     def do_POST(self):
+        if not self.permitido(True):
+            return self.enviar(403, {"error": "origen no permitido"})
         u = urlparse(self.path)
         b = self.cuerpo()
         try:

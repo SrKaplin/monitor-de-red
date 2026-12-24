@@ -1,6 +1,13 @@
 {
-  "version": "1.9.0",
+  "version": "1.9.1",
   "novedades": [
+    {
+      "version": "1.9.1",
+      "fecha": "2026-12-24",
+      "cambios": [
+        "Seguridad: sólo la propia app puede usar su servidor interno. Una página web abierta en el navegador ya no puede mandarle órdenes (por ejemplo, bloquear dominios en tu servidor) ni leer sus datos."
+      ]
+    },
     {
       "version": "1.9.0",
       "fecha": "2026-12-24",
