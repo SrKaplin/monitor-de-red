@@ -423,6 +423,8 @@ function dibujarSpark(c, s) {
     let pen = false;
     vals.forEach((v, i) => { if (v === null) { pen = false; return; } const x = i * dx + dx / 2; pen ? g.lineTo(x, y(v)) : g.moveTo(x, y(v)); pen = true; });
     g.stroke();
+    g.fillStyle = "#5b8cff";
+    vals.forEach((v, i) => { if (v !== null && vals[i - 1] == null && vals[i + 1] == null) { g.beginPath(); g.arc(i * dx + dx / 2, y(v), 1.8, 0, Math.PI * 2); g.fill(); } });
     return;
   }
   const ref = s.ref[refKey] || {};
@@ -444,6 +446,8 @@ function dibujarSpark(c, s) {
   const tramoCol = c.closest(".tramo").style.getPropertyValue("--nc");
   const hex = resolverColor(tramoCol);
   g.strokeStyle = hex; g.lineWidth = 1.6; g.stroke();
+  g.fillStyle = hex;
+  pts.forEach((p, i) => { if (p && !pts[i - 1] && !pts[i + 1]) { g.beginPath(); g.arc(p[0], p[1], 1.8, 0, Math.PI * 2); g.fill(); } });
   // umbral "regular"
   if (ref.lat) {
     const yu = y(ref.lat[1]);
@@ -692,13 +696,18 @@ function dibujarHistoria() {
   vis.forEach(s => {
     g.strokeStyle = s.col; g.lineWidth = 1.6; g.beginPath();
     let pen = false, tprev = null;
-    s.pts.forEach(p => {
+    const solos = [];
+    s.pts.forEach((p, i) => {
       if (p[1] === null || (tprev !== null && p[0] - tprev > pasoS * 2.5)) pen = false;
       if (p[1] === null) { tprev = p[0]; return; }
       const x = X(p[0] + pasoS / 2), y = Y(p[1]);
+      const sig = s.pts[i + 1];
+      if (!pen && !(sig && sig[1] !== null && sig[0] - p[0] <= pasoS * 2.5)) solos.push([x, y]);   // dato aislado
       pen ? g.lineTo(x, y) : g.moveTo(x, y); pen = true; tprev = p[0];
     });
     g.stroke();
+    g.fillStyle = s.col;
+    solos.forEach(([x, y]) => { g.beginPath(); g.arc(x, y, 2.2, 0, Math.PI * 2); g.fill(); });
   });
   // pérdida
   const gp = B.g; gp.clearRect(0, 0, B.w, B.h);

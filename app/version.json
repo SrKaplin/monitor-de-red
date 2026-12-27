@@ -1,6 +1,13 @@
 {
-  "version": "1.9.3",
+  "version": "1.9.4",
   "novedades": [
+    {
+      "version": "1.9.4",
+      "fecha": "2026-12-27",
+      "cambios": [
+        "Gráficas de Red: un dato suelto entre dos huecos (por ejemplo, la Mac despertó un minuto) ahora se ve como un punto en vez de desaparecer."
+      ]
+    },
     {
       "version": "1.9.3",
       "fecha": "2026-12-27",
