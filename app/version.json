@@ -1,6 +1,13 @@
 {
-  "version": "1.9.2",
+  "version": "1.9.3",
   "novedades": [
+    {
+      "version": "1.9.3",
+      "fecha": "2026-12-27",
+      "cambios": [
+        "Servidores: la gráfica de historial ya se dibuja en servidores que se revisan cada 30 o 60 minutos (antes cada dato se tomaba como un hueco y no aparecía nada)."
+      ]
+    },
     {
       "version": "1.9.2",
       "fecha": "2026-12-24",

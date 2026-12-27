@@ -1165,6 +1165,7 @@ def detalle(sid, seg=86400):
     snap = st.get("snap") or {}
     so = soporte_os(snap) if snap else None
     return {"snap": st.get("snap"), "eval": st.get("eval"), "historia": hist, "paso": paso,
+            "intervalo": int(srv.get("intervalo") or 5) * 60,
             "listas": listas_negras.para_servidor(snap, srv.get("host")),
             "soporte": so and {"fin": so[0], "vencido": so[1], "extendido": so[2]},
             "permisos": permisos_sugeridos((snap.get("usuario") or {}).get("nombre", ""), snap.get("rutas") or {})}

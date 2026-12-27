@@ -292,13 +292,20 @@ const Srv = (() => {
     const pts = d.historia || [];
     if (!pts.length) { g.textAlign = "center"; g.fillText("El historial se irá llenando con cada revisión.", izq + W / 2, arr + H / 2); return; }
     series.forEach(([k, col, f]) => {
-      g.strokeStyle = col; g.lineWidth = 1.7; g.beginPath(); let pen = false, tp = null;
-      pts.forEach(p => {
-        if (p[k] === null || (tp !== null && p.t - tp > d.paso * 3)) pen = false;
+      // Hueco = más de 3 barras o más de 2.5 revisiones sin datos (un servidor revisado cada hora no es un hueco).
+      const hueco = Math.max(d.paso * 3, (d.intervalo || 300) * 2.5);
+      g.strokeStyle = col; g.fillStyle = col; g.lineWidth = 1.7; g.beginPath(); let pen = false, tp = null;
+      const solos = [];
+      pts.forEach((p, i) => {
+        if (p[k] === null || (tp !== null && p.t - tp > hueco)) pen = false;
         if (p[k] === null) { tp = p.t; return; }
-        const x = X(p.t), y = Y(f(p[k])); pen ? g.lineTo(x, y) : g.moveTo(x, y); pen = true; tp = p.t;
+        const x = X(p.t), y = Y(f(p[k]));
+        const sig = pts[i + 1];
+        if (!pen && !(sig && sig[k] !== null && sig.t - p.t <= hueco)) solos.push([x, y]);   // punto aislado
+        pen ? g.lineTo(x, y) : g.moveTo(x, y); pen = true; tp = p.t;
       });
       g.stroke();
+      solos.forEach(([x, y]) => { g.beginPath(); g.arc(x, y, 2.2, 0, Math.PI * 2); g.fill(); });
     });
   }
   function marcasTiempoRango(t0, t1) {
