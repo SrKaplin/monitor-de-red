@@ -1,6 +1,16 @@
 {
-  "version": "1.9.4",
+  "version": "1.10.0",
   "novedades": [
+    {
+      "version": "1.10.0",
+      "fecha": "2026-12-28",
+      "cambios": [
+        "Servidores › Robots de IA (servidores con cPanel): qué inteligencias artificiales leen cada sitio y cuántas personas llegan desde ellas, en los últimos 30 días y por día (90 días).",
+        "Separa las visitas que una IA hace por encargo de una persona (ChatGPT-User, Claude-User, Perplexity-User), los buscadores de IA, el entrenamiento y Google/Bing como referencia.",
+        "Los robots de OpenAI, Perplexity, Google, Bing y Apple se comprueban contra sus listas oficiales de IP; los impostores (escáneres que se hacen pasar por ChatGPT) se descartan.",
+        "Por sitio, una revisión diaria de cómo lo ve una IA: robots.txt, sitemap, datos estructurados (JSON-LD) y llms.txt. Requiere instalar en el servidor servidor/bots-ia.py (ver LEEME)."
+      ]
+    },
     {
       "version": "1.9.4",
       "fecha": "2026-12-27",

@@ -108,6 +108,28 @@ echo '17 * * * * root /usr/local/sbin/resumen-spam.py --usuario TU_USUARIO >/dev
 /usr/local/sbin/resumen-spam.py --usuario TU_USUARIO        # primera corrida
 ```
 
+### Robots de IA (servidores con cPanel)
+Qué inteligencias artificiales leen cada sitio del servidor y cuántas personas llegan desde ellas (30 días, y por día 90 días):
+- **IA por encargo**: alguien le preguntó algo a una IA y ésta abrió la página para responder (ChatGPT-User, Claude-User,
+  Perplexity-User…). Es el dato más valioso.
+- **Personas desde una IA**: visitas que llegan con un enlace de ChatGPT, Perplexity, Gemini, Copilot o Claude (Referer o
+  `utm_source=chatgpt.com`).
+- **Buscadores de IA** (OAI-SearchBot, PerplexityBot, Applebot…), **entrenamiento** (GPTBot, ClaudeBot, Meta, Amazon…) y
+  **Google + Bing** como referencia.
+- Los robots que publican sus IP (OpenAI, Perplexity, Google, Bing, Apple) se comprueban contra esa lista; los que dicen serlo
+  desde otra IP, o piden rutas de ataque (`/.env`, `/.git`…), se cuentan aparte como falsos.
+- Una vez al día, por sitio: qué robots bloquea su `robots.txt`, sitemap, datos estructurados (JSON-LD) de la portada y `llms.txt`.
+
+Los registros de cada sitio sólo los lee root, así que esto lo calcula `servidor/bots-ia.py` (Python 3.6+, sin dependencias,
+**sólo lee**) cada hora a partir del archivo mensual de cPanel y del registro vivo, y deja `~<usuario>/.monitor-ia/resumen.json`
+(600). La primera corrida cuenta hacia atrás lo que haya en los archivos mensuales (hasta 90 días); las siguientes sólo hoy y ayer.
+```
+install -m 700 bots-ia.py /usr/local/sbin/bots-ia.py
+echo '23 * * * * root nice -n 15 /usr/local/sbin/bots-ia.py --usuario TU_USUARIO >/dev/null 2>&1' > /etc/cron.d/bots-ia
+/usr/local/sbin/bots-ia.py --usuario TU_USUARIO        # primera corrida
+```
+Con `--copia /ruta/archivo.json` deja además una copia (600, de la misma cuenta), por ejemplo para un tablero web.
+
 ## Pestaña Dispositivos
 - **En tu red**: cada 10 min (y al cambiar de red) barre la subred, lee la tabla ARP, pregunta nombres por
   Bonjour y DNS inverso, y saca el fabricante por la MAC (base de Wireshark, se baja sola). Reconoce
@@ -192,13 +214,14 @@ Monitor de Red/
 ├─ construir-app.command     ← compila la app (Swift + WebKit)
 ├─ macos/                    ← main.swift, Info.plist, icono.swift (dibuja el ícono)
 ├─ servidor/                 ← se instalan en el servidor (opcionales): vigilar-ssh.py (accesos SSH) y
-│                               resumen-spam.py (lo que filtra el correo)
+│                               resumen-spam.py (lo que filtra el correo) y bots-ia.py (robots de IA)
 └─ app/
    ├─ server.py              ← motor de mediciones de red + servidor local (Python, sin dependencias)
    ├─ servidores.py          ← pestaña Servidores (SSH de sólo lectura)
    ├─ dispositivos.py        ← pestaña Dispositivos (red local + esta Mac)
    ├─ routers.py             ← lista de clientes del router (ASUS) con contraseña en el Llavero
    ├─ dominios.py            ← pestaña Dominios (vencimientos, SSL, sitio, DNS)
+   ├─ bots_ia.py             ← robots de IA en los sitios del servidor (lee el resumen de bots-ia.py)
    ├─ actualizar.py          ← aviso de versión nueva + instalación desde GitHub
    ├─ static/                ← interfaz (index.html, styles.css, app.js)
    └─ data/                  ← config.json, servidores.json, monitor.db (historial), manuf.txt (fabricantes)

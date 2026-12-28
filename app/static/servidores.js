@@ -156,11 +156,13 @@ const Srv = (() => {
         <div class="det-box"><div class="det-tit">Procesos que más CPU usan</div>${procs(sn.procesos_cpu)}</div>
         <div class="det-box ancho"><div class="det-tit">Correo: listas negras <button class="btn sutil chico" data-dacc="listas" style="float:right">Revisar ahora</button></div>${cajaListas(d.listas)}</div>
         ${(sn.rutas || {}).whmapi1 ? `<div class="det-box ancho"><div class="det-tit">Correo: spam bloqueado y filtrado <small class="dim">· arriba, la lista de WHM («Filter Incoming Emails by Domain»: el servidor rechaza esos remitentes); abajo, lo que filtra cada capa</small></div><div id="spamCuerpo"><div class="vacio">Cargando…</div></div></div>` : ""}
+        ${(sn.rutas || {}).whmapi1 ? `<div class="det-box ancho"><div class="det-tit">Robots de IA en los sitios <small class="dim">· qué IA leen cada sitio y cuántas personas llegan desde ellas</small></div><div id="botsIACuerpo"><div class="vacio">Cargando…</div></div></div>` : ""}
         <div class="det-box ancho"><div class="det-tit">Servicios y mantenimiento</div>${cajaMantenimiento(sn, d)}</div>
         <div class="det-box ancho"><div class="det-tit">Seguridad ${hayNuevo(sn) ? '<button class="btn chico" data-dacc="reconocer" style="float:right">Son míos: dejar de avisar</button>' : ""}</div>${cajaSeguridad(s, sn, d)}</div>
       </div>`;
     dibujarHist(d);
     if ((sn.rutas || {}).whmapi1 && typeof Spam !== "undefined") Spam.cargar(s.id);
+    if ((sn.rutas || {}).whmapi1 && typeof BotsIA !== "undefined") BotsIA.cargar(s.id);
   }
 
   const sinPermiso = (que) => `<div class="vacio">${que}: hace falta entrar como root o agregar los permisos de lectura (abajo).</div>`;
